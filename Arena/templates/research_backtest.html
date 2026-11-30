@@ -16,6 +16,7 @@
   <label>Full scan interval <select id="continuationInterval" class="inp"><option value="60">1 min</option><option value="240" selected>4 min</option><option value="300">5 min</option><option value="900">15 min</option></select></label>
   <label style="margin-left:8px"><input type="checkbox" id="continuationLtpPoll"> LTP poll</label>
   <label>every <select id="continuationLtpInterval" class="inp"><option value="15" selected>15 sec</option><option value="30">30 sec</option><option value="60">60 sec</option><option value="120">2 min</option></select></label>
+  <button type="button" id="continuationFetchLtp" class="pillBtn" style="padding:2px 7px;font-size:11px" title="Fetch a fresh Yahoo quote for the current symbol">↻ Fetch LTP</button>
   <span id="continuationStatus">Off. Press Scan now or enable continuous recalculation.</span>
   <div id="continuationLtpState" style="margin-top:5px;color:var(--muted)">LTP poll off.</div>
   <div style="margin-top:6px"><b>Last successful scan (device time):</b> <span id="continuationLastScan">—</span> · <b>Quote:</b> <span id="continuationQuoteStatus">Not checked yet</span></div>
@@ -470,7 +471,7 @@
       <p style="color:var(--muted);margin:5px 0">Monitoring only: no orders are placed. Signals use closed bars; the newest bar is excluded. An LTP crossing alone does not create a trade. Prices may be delayed; position and filter rules are not fully checked. Breakout triggers need stop-triggered orders, not ordinary limit orders.</p>
       <div id="inProcessPosition" style="margin:5px 0">Position: waiting for a scan.</div>
       <div id="inProcessStatus">Run a scan to view pending signals.</div>
-      <div class="tblwrap"><table class="tlog"><thead><tr><th>Signal</th><th>Level</th><th>Valid candle</th><th>LTP</th><th>Potential order · not placed</th><th>Status</th></tr></thead><tbody id="inProcessBody"></tbody></table></div>
+      <div class="tblwrap"><table class="tlog"><thead><tr><th>Symbol</th><th>Signal</th><th>Level</th><th>Valid candle</th><th>LTP</th><th>Potential order · not placed</th><th>Status</th></tr></thead><tbody id="inProcessBody"></tbody></table></div>
     </section>
     <section style="background:var(--panel);border:1px solid var(--border);border-radius:8px;padding:10px;margin-bottom:12px" aria-label="Recent changes">
       <b>Recent changes</b> <span class="mut">· compared with previous successful scan · simulation only</span>
@@ -1863,6 +1864,11 @@ if (CONTINUATION) $('applyContinuation').addEventListener('click', () => applyCo
 $('run').addEventListener('click', runBacktest);
 let lastMonitorData = null;
 let lastMonitorCfg = null;
+function formatInProcessValidTime(value){
+  const raw = String(value || '');
+  const match = raw.match(/^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})/);
+  return match ? `${match[1]} ${match[2]}` : (raw || '—');
+}
 function updateInProcess(data, cfg, recheck = false){
   const monitor = data.in_process, body = $('inProcessBody'), status = $('inProcessStatus');
   body.replaceChildren();
@@ -1917,8 +1923,9 @@ function updateInProcess(data, cfg, recheck = false){
       } else simpleStatus = 'Crossed · market check off or outside limit';
     }
     const tr = document.createElement('tr');
-    for (const val of [String(q.dir || '').toUpperCase(), q.level, q.valid_t || '—',
-                       validQuote ? Number(quote) : '—', simpleOrder, simpleStatus]) {
+    for (const val of [cfg.symbol || data.symbol || '—', String(q.dir || '').toUpperCase(), q.level,
+                       formatInProcessValidTime(q.valid_t), validQuote ? Number(quote) : '—',
+                       simpleOrder, simpleStatus]) {
       const td = document.createElement('td'); td.textContent = String(val); tr.appendChild(td);
     }
     body.appendChild(tr);
@@ -2078,14 +2085,30 @@ function scheduleContinuationLtp(){
   $('continuationLtpState').textContent = `LTP poll on · next request in ${seconds} seconds while scan is idle.`;
   continuationLtpTimer = setTimeout(pollContinuationLtp, seconds * 1000);
 }
-async function pollContinuationLtp(){
-  if (!CONTINUATION || !$('continuationAuto').checked || !$('continuationLtpPoll').checked || $('run').disabled || continuationLtpAbort) return;
-  const cfg = continuationApplied;
-  if (!cfg || !lastMonitorCfg || JSON.stringify(cfg) !== JSON.stringify(lastMonitorCfg)) return;
+async function pollContinuationLtp(manual = false){
+  if (!CONTINUATION || (!manual && (!$('continuationAuto').checked || !$('continuationLtpPoll').checked))) return;
+  if ($('run').disabled) {
+    if (manual) $('continuationLtpState').textContent = 'Full scan running; Fetch LTP after it completes.';
+    return;
+  }
+  if (continuationLtpAbort) {
+    if (manual) $('continuationLtpState').textContent = 'An LTP request is already in progress.';
+    return;
+  }
+  const cfg = manual ? readCfg() : continuationApplied;
+  if (!cfg || !cfg.symbol) {
+    if (manual) $('continuationLtpState').textContent = 'Set a symbol before fetching LTP.';
+    return;
+  }
+  if (!manual && (!lastMonitorCfg || JSON.stringify(cfg) !== JSON.stringify(lastMonitorCfg))) return;
+  if (manual) clearTimeout(continuationLtpTimer);
+  const sameResultSymbol = !lastMonitorCfg || String(lastMonitorCfg.symbol || '').toUpperCase() === String(cfg.symbol).toUpperCase();
+  const fetchButton = $('continuationFetchLtp');
+  if (fetchButton) fetchButton.disabled = true;
   const generation = ++continuationLtpGeneration;
   const controller = new AbortController(); continuationLtpAbort = controller;
   const timeout = setTimeout(() => controller.abort(), 25000);
-  $('continuationLtpState').textContent = 'Fetching LTP; quote time may be unknown.';
+  $('continuationLtpState').textContent = manual ? 'Fetching LTP for the current symbol; quote time may be unknown.' : 'Fetching LTP; quote time may be unknown.';
   try {
     const response = await fetch('/research/api/continuation/ltp', {
       method: 'POST', headers: {'Content-Type': 'application/json'},
@@ -2093,39 +2116,57 @@ async function pollContinuationLtp(){
     });
     if (response.status === 404) throw new Error('LTP endpoint unavailable: copy updated research_routes.py and restart Arena.');
     const quote = await response.json();
-    if (generation !== continuationLtpGeneration || !$('continuationAuto').checked || $('run').disabled) return;
-    if (quote.busy) { $('continuationLtpState').textContent = 'LTP poll skipped while another scan or quote is active.'; return; }
+    if (generation !== continuationLtpGeneration || (!manual && !$('continuationAuto').checked) || $('run').disabled) return;
+    if (quote.busy) {
+      $('continuationLtpState').textContent = manual ? 'Fetch skipped while a scan or quote is active.' : 'LTP poll skipped while another scan or quote is active.';
+      return;
+    }
     if (!quote.ok) throw new Error('quote request failed');
     const price = Number(quote.ltp);
-    continuationQuote = quote.ltp != null && Number.isFinite(price) && price > 0 ? price : null;
-    const c = lastMonitorData.continuation;
-    if (c) { c.ltp = continuationQuote; c.ltp_symbol = quote.ltp_symbol; c.ltp_status = quote.ltp_status; }
-    const text = continuationQuote == null ? `Unavailable${quote.ltp_symbol ? ' for ' + quote.ltp_symbol : ''}; last poll returned no usable quote.`
-      : `${continuationQuote}${quote.ltp_symbol ? ' · ' + quote.ltp_symbol : ''} · polled ${new Date().toLocaleTimeString()} (device time); quote time unknown`;
+    const fetchedPrice = quote.ltp != null && Number.isFinite(price) && price > 0 ? price : null;
+    if (sameResultSymbol) {
+      continuationQuote = fetchedPrice;
+      const c = lastMonitorData?.continuation;
+      if (c) { c.ltp = fetchedPrice; c.ltp_symbol = quote.ltp_symbol; c.ltp_status = quote.ltp_status; }
+    }
+    const scanNote = sameResultSymbol || !lastMonitorCfg ? '' : ` · last scan still uses ${lastMonitorCfg.symbol}`;
+    const text = fetchedPrice == null ? `Unavailable${quote.ltp_symbol ? ' for ' + quote.ltp_symbol : ''}; ${manual ? 'manual fetch' : 'last poll'} returned no usable quote${scanNote}.`
+      : `${fetchedPrice}${quote.ltp_symbol ? ' · ' + quote.ltp_symbol : ''} · ${manual ? 'fetched' : 'polled'} ${new Date().toLocaleTimeString()} (device time); quote time unknown${scanNote}`;
     $('continuationQuoteStatus').textContent = text;
-    $('continuationQuoteStatus').style.color = continuationQuote == null ? 'var(--bad)' : 'var(--muted)';
-    updateInProcess(lastMonitorData, lastMonitorCfg, true);
-    renderTrades(_lastTradesData, lastMonitorCfg.strategy_mode || 'simple');
-    renderEvents(_lastEventsData);
+    $('continuationQuoteStatus').style.color = fetchedPrice == null ? 'var(--bad)' : 'var(--muted)';
+    if (sameResultSymbol && lastMonitorData && lastMonitorCfg) {
+      updateInProcess(lastMonitorData, lastMonitorCfg, true);
+      renderTrades(_lastTradesData, lastMonitorCfg.strategy_mode || 'simple');
+      renderEvents(_lastEventsData);
+    }
   } catch(e){
-    if (generation !== continuationLtpGeneration || !$('continuationAuto').checked) return;
-    continuationQuote = null;
-    if (lastMonitorData?.continuation) lastMonitorData.continuation.ltp = null;
+    if (generation !== continuationLtpGeneration || (!manual && !$('continuationAuto').checked)) return;
+    if (sameResultSymbol) {
+      continuationQuote = null;
+      if (lastMonitorData?.continuation) lastMonitorData.continuation.ltp = null;
+    }
+    const scanNote = sameResultSymbol || !lastMonitorCfg ? '' : ` The last scan still uses ${lastMonitorCfg.symbol}.`;
     $('continuationQuoteStatus').textContent = e?.message?.startsWith('LTP endpoint unavailable:')
-      ? e.message : 'LTP poll failed or timed out; quote unavailable. Check terminal and retry.';
+      ? e.message : `${manual ? 'Fetch LTP' : 'LTP poll'} failed or timed out; quote unavailable. Check terminal and retry.${scanNote}`;
     $('continuationQuoteStatus').style.color = 'var(--bad)';
-    updateInProcess(lastMonitorData, lastMonitorCfg, true);
-    renderTrades(_lastTradesData, lastMonitorCfg.strategy_mode || 'simple');
-    renderEvents(_lastEventsData);
+    if (sameResultSymbol && lastMonitorData && lastMonitorCfg) {
+      updateInProcess(lastMonitorData, lastMonitorCfg, true);
+      renderTrades(_lastTradesData, lastMonitorCfg.strategy_mode || 'simple');
+      renderEvents(_lastEventsData);
+    }
   } finally {
     clearTimeout(timeout);
     if (generation === continuationLtpGeneration) {
       continuationLtpAbort = null;
+      if (fetchButton) fetchButton.disabled = false;
       scheduleContinuationLtp();
+    } else if (!continuationLtpAbort && fetchButton) {
+      fetchButton.disabled = false;
     }
   }
 }
 if (CONTINUATION) {
+  $('continuationFetchLtp').addEventListener('click', () => pollContinuationLtp(true));
   $('continuationLtpPoll').addEventListener('change', () => {
     pauseContinuationLtp('LTP poll changed.'); scheduleContinuationLtp();
   });
