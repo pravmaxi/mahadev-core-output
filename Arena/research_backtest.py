@@ -1016,7 +1016,7 @@ def run(symbol, interval="1h", period="6mo", df_override=None,
         df = _to_ist(df)
 
     if fno_mode == "all" or (fno_mode == "sheet" and fno_list and symbol in fno_list):
-        if interval in ("5m", "15m", "30m", "1h"):
+        if interval in ("1m", "5m", "15m", "30m", "1h"):
             df = apply_fno_filter(df, interval)
 
     volume_series = df["Volume"] if "Volume" in df.columns else None
@@ -1029,30 +1029,44 @@ def run(symbol, interval="1h", period="6mo", df_override=None,
         return {"ok": False, "error": "not enough bars after filtering"}
 
     wt_evts, ce_evts, st_evts = [], [], []
+    detector_errors = []
     if indicators.get("wt"):
         try:    wt_evts = detect_wt_events(df, params.get("wt", {}), buffer_pts,
                                             max_wait=wait_bars,
                                             pending_rule=wt_pending_rule)
-        except Exception as e: print(f"⚠️ WT detect: {e}")
+        except Exception as e:
+            print(f"⚠️ WT detect: {e}")
+            detector_errors.append("WaveTrend")
     if indicators.get("ce"):
         try:    ce_evts = detect_ce_events(df, params.get("ce", {}), buffer_pts, max_wait=wait_bars)
-        except Exception as e: print(f"⚠️ CE detect: {e}")
+        except Exception as e:
+            print(f"⚠️ CE detect: {e}")
+            detector_errors.append("Chandelier")
     if indicators.get("st"):
         try:
             st_params = dict(params.get("st", {}))
             st_params.setdefault("entry_mode", st_entry_mode)
             st_params.setdefault("exit_mode",  st_exit_mode)
             st_evts = detect_st_events(df_real, st_params, buffer_pts, max_wait=wait_bars)
-        except Exception as e: print(f"⚠️ ST detect: {e}")
+        except Exception as e:
+            print(f"⚠️ ST detect: {e}")
+            detector_errors.append("ST")
 
     if strategy_mode in ("same_side", "alternate"):
         active_srcs = sum(1 for k in ("wt", "ce", "st") if indicators.get(k))
         if active_srcs > 1:
             return {"ok": False, "error": "Same-side / Alternate modes support only ONE signal source"}
 
+    if detector_errors:
+        return {"ok": False, "error": "signal calculation failed (" + ", ".join(detector_errors) + "); check the Arena terminal",
+                "diagnostic": {"symbol": symbol, "interval": interval, "requested_period": period,
+                               "bars": n, "from": str(df.index[0]), "to": str(df.index[-1])}}
     events = combine_events(wt_evts, ce_evts, st_evts, logic, match_window)
     if not events:
-        return {"ok": False, "error": "no triggers found — lower buffer or change params"}
+        return {"ok": False, "error": "no triggered events found in returned candles; no new result was produced",
+                "diagnostic": {"symbol": symbol, "interval": interval, "requested_period": period,
+                               "bars": n, "from": str(df.index[0]), "to": str(df.index[-1]),
+                               "counts": {"wt": len(wt_evts), "ce": len(ce_evts), "st": len(st_evts)}}}
 
     # ST series (for the "fresh_r" re-entry mode)
     res_series = sup_series = None

@@ -41,7 +41,7 @@ YF_CONFIG = {
 
 # ---- F&O filter ----------------------------------------------------------
 # For intraday timeframes, drop candles at/after 15:15 IST for F&O symbols.
-FNO_INTRADAY_TFS = {"5m", "15m", "30m", "1h"}
+FNO_INTRADAY_TFS = {"1m", "5m", "15m", "30m", "1h"}
 FNO_CUTOFF_HOUR  = 15
 FNO_CUTOFF_MIN   = 15
 
