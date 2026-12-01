@@ -468,21 +468,89 @@
       <b>In Process · WaveTrend monitoring only</b>
       <label style="margin-left:12px"><input type="checkbox" id="monitorAlreadyTriggered"> Check already-triggered distance</label>
       <label>Max difference % <input id="monitorMaxDiff" type="number" min="0" step="0.1" value="1" style="width:65px" class="inp"></label>
-      <p style="color:var(--muted);margin:5px 0">Monitoring only: no orders are placed. Signals use closed bars; the newest bar is excluded. An LTP crossing alone does not create a trade. Prices may be delayed; position and filter rules are not fully checked. Breakout triggers need stop-triggered orders, not ordinary limit orders.</p>
+      <label style="margin-left:12px"><input type="checkbox" id="monitorLiveTrade"> Live trade</label>
+      <div id="inProcessGsheetRow" style="display:none;margin-top:8px;padding-top:8px;border-top:1px solid var(--border)">
+        <label><input type="checkbox" id="monitorInGsheet"> In GSheet</label>
+        <label style="margin-left:12px"><input type="checkbox" id="ordersFromProcessJson"> Orders from Process block · JSON preview</label>
+        <label style="margin-left:12px"><input type="checkbox" id="ordersFromTradesJson"> Orders from Trades block · JSON preview</label>
+        <div class="mut" style="margin:4px 0">Preview only. Trades are simulated, not broker orders. Changes are detected on full scans, not instantly; the first scan after enabling Trades establishes a baseline. Open and close between scans can be missed. Quantity and prices may be incomplete.</div>
+        <span id="inProcessSheetPick" style="display:none;margin-left:12px">
+          <label>Book
+            <select id="ip_sheet_book" class="inp">
+              <option value="paper trading">paper trading</option>
+              <option value="Backtest scanner" selected>Backtest scanner</option>
+              <option value="Stock Price Scraper">Stock Price Scraper</option>
+              <option value="scanner output">scanner output</option>
+            </select>
+          </label>
+          <label>or type another book name
+            <input id="ip_sheet_book_other" class="inp" placeholder="leave empty to use the book above" style="width:200px">
+          </label>
+          <label>Tab
+            <select id="ip_sheet_tab" class="inp" style="width:170px"><option value="">— press ⟳ Tabs —</option></select>
+          </label>
+          <button type="button" id="ip_sheetTabsBtn" class="pillBtn">⟳ Tabs</button>
+          <button type="button" id="ip_sheetWriteBtn" class="pillBtn primary">⬇ Write now</button>
+          <span id="ip_sheetMsg" style="color:var(--muted);font-size:11px"></span>
+        </span>
+        <div style="color:var(--muted);font-size:10.5px;margin-top:4px">Auto-writes the rows below to the selected tab after each full scan (LTP polls do not rewrite). The tab is cleared and rewritten with the latest scan, like Batch write. Dry-run only — no broker orders.</div>
+      </div>
+      <p id="inProcessNote" style="color:var(--muted);margin:5px 0">Monitoring only: no orders are placed. Signals use closed bars; the newest bar is excluded. An LTP crossing alone does not create a trade. Prices may be delayed; position and filter rules are not fully checked. Breakout triggers need stop-triggered orders, not ordinary limit orders.</p>
+      <div id="inProcessJsonStatus" style="margin:5px 0;color:var(--muted)">JSON snapshot: waiting for a fresh scan; any existing file may be stale.</div>
       <div id="inProcessPosition" style="margin:5px 0">Position: waiting for a scan.</div>
       <div id="inProcessStatus">Run a scan to view pending signals.</div>
       <div class="tblwrap"><table class="tlog"><thead><tr><th>Symbol</th><th>Signal</th><th>Level</th><th>Valid candle</th><th>LTP</th><th>Potential order · not placed</th><th>Status</th></tr></thead><tbody id="inProcessBody"></tbody></table></div>
     </section>
+    <section style="background:var(--panel);border:1px solid var(--border);border-radius:8px;padding:10px;margin-bottom:12px" aria-label="Order Actions preview">
+      <details id="orderActionsDisclosure"><summary style="cursor:pointer;font-weight:600">Order Actions · preview only · show / hide</summary>
+      <p class="mut">Messages show browser detection time; signal and trade times are shown in the message. Each event is shown once per browser session and settings. No broker connection or orders. Suggestions are incomplete: quantity, product, limit price, filters and broker positions must be checked. Breakouts use stop-triggered orders, not ordinary limit orders. Never use these messages for automatic execution.</p>
+      <div id="orderActionStatus" aria-live="polite">Waiting for a new successful scan. History is temporary and resets on reload or settings change.</div>
+      <div id="orderActionHistory" aria-live="polite"></div>
+      </details>
+    </section>
     <section style="background:var(--panel);border:1px solid var(--border);border-radius:8px;padding:10px;margin-bottom:12px" aria-label="Recent changes">
-      <b>Recent changes</b> <span class="mut">· compared with previous successful scan · simulation only</span>
+      <details><summary><b>Recent changes · diagnostic details</b> <span class="mut">· may repeat the same events and include historical revisions · simulation only</span></summary>
       <div id="continuationChanges" aria-live="polite" style="margin-top:6px;color:var(--muted)">Waiting for the first successful scan to establish a baseline.</div>
+      </details>
     </section>
     {% endif %}
     <!-- Trades + Events moved ABOVE charts -->
     {% if continuation %}<p class="sub">Open P&amp;L uses the strategy candle close, not the Yahoo LTP; with Heikin Ashi it can be synthetic. Equity chart still uses the backtest’s hypothetical end-of-data close. Completed-trade WT analysis excludes open cycles.</p>{% endif %}
+    {% if continuation %}
+    <details id="continuationTradesDisclosure" style="margin-top:12px;background:var(--panel);border:1px solid var(--border);border-radius:8px;padding:10px">
+      <summary style="cursor:pointer;font-weight:600">Trades · show / hide</summary>
+      <div id="tradesWrap" style="margin-top:8px"></div>
+    </details>
+    <details id="continuationSignalsDisclosure" style="margin-top:12px;background:var(--panel);border:1px solid var(--border);border-radius:8px;padding:10px">
+      <summary style="cursor:pointer;font-weight:600">All signals · show / hide</summary>
+      <div id="eventsWrap" style="margin-top:8px"></div>
+    </details>
+    {% else %}
     <div id="tradesWrap"></div>
     <div id="eventsWrap" style="margin-top:20px"></div>
+    {% endif %}
     <div id="wtAnalyticsWrap" style="margin-top:20px"></div> <!-- ✅ NEW WT PANEL -->
+    {% if continuation %}
+    <section id="snapshotViewerSection" aria-label="In Process JSON viewer" style="background:var(--panel);border:1px solid var(--border);border-radius:8px;padding:10px;margin-top:12px">
+      <b>JSON viewers</b>
+      <p class="mut">Select one or both files. These are not broker instructions. The first is a persistent simulation preview, not an executable broker queue; the second remains an empty placeholder until a broker integration is designed.</p>
+      <label><input type="checkbox" id="showPendingJson" checked> Order yet to process · simulation preview</label>
+      <label style="margin-left:12px"><input type="checkbox" id="showProcessedJson" checked> Processed order list · placeholder</label>
+      <button type="button" id="snapshotRefresh" class="pillBtn">Load / refresh selected</button>
+      <div id="pendingJsonPanel" style="margin-top:10px">
+        <b>Order yet to process · simulation preview messages</b>
+        <p class="mut">Unique preview messages are retained across scans until reset. Neither source sends broker orders. Trades changes are detected on full scans in Simple mode only; the first scan establishes a baseline. LTP-only polls do not save messages. Messages can become stale; quantity or limit price may be null.</p>
+        <button type="button" id="snapshotReset" class="pillBtn">Reset preview messages</button>
+        <div id="snapshotViewerStatus" role="status" style="margin:6px 0">Loading snapshot…</div>
+        <pre id="snapshotViewerContent" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:400px;overflow:auto;margin:0">No snapshot loaded.</pre>
+      </div>
+      <div id="processedJsonPanel" style="margin-top:10px" hidden>
+        <b>Processed order list · no broker connected</b>
+        <div id="processedJsonStatus" role="status" style="margin:6px 0">Not loaded.</div>
+        <pre id="processedJsonContent" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:400px;overflow:auto;margin:0">Not loaded.</pre>
+      </div>
+    </section>
+    {% endif %}
 
     <div style="background:var(--panel);border:1px solid var(--border);border-radius:8px;
                 padding:12px;margin-top:20px">
@@ -1807,16 +1875,38 @@ async function runBacktest(){
       body: JSON.stringify(cfg),
     });
     const data = await res.json();
-    if (!data.ok){ setStatus((CONTINUATION ? 'Refresh failed; previous results are stale: ' : '') + (data.error || 'failed'), 'err'); return; }
+    if (!data.ok){
+      if (CONTINUATION) {
+        const oldSymbol = continuationRenderedConfig?.symbol || lastMonitorCfg?.symbol || 'unknown';
+        const d = data.diagnostic;
+        const details = d ? ` · ${d.bars} candles · ${d.from} → ${d.to} · requested ${d.requested_period}` : '';
+        $('inProcessJsonStatus').textContent = `STALE: scan for ${cfg.symbol} failed. Displayed results are from ${oldSymbol}; JSON preview was not updated.`;
+        $('inProcessStatus').textContent = `STALE: displayed rows are from ${oldSymbol}, not a successful new ${cfg.symbol} scan.`;
+        setStatus(`Refresh failed for ${cfg.symbol}: ${data.error || 'failed'}${details}. Displayed results are stale (${oldSymbol}).`, 'err');
+      } else setStatus(data.error || 'failed', 'err');
+      return;
+    }
 
     // stash the strategy mode so renderers know whether to show Levels column
     data.strategy_mode = cfg.strategy_mode;
     if (CONTINUATION && data.continuation) { data.continuation.client_scan_at = new Date().toISOString(); data.continuation.applied_cfg = cfg; }
-    if (CONTINUATION) { updateContinuationChanges(data, cfg); updateInProcess(data, cfg); }
+    if (CONTINUATION) {
+      const jsonStatus = data.continuation?.in_process_json;
+      $('inProcessJsonStatus').textContent = jsonStatus?.ok
+        ? `JSON snapshot saved: Arena/${jsonStatus.path} · ${jsonStatus.saved_at_utc} · monitor ${jsonStatus.monitor_status || 'unknown'}. Latest full scan only; not for broker execution.`
+        : `JSON snapshot not saved: ${jsonStatus?.error || 'update research_routes.py and restart Arena'}; any previous file may be stale.`;
+      updateContinuationChanges(data, cfg); updateInProcess(data, cfg); updateOrderActions(data, cfg, false); writeInProcessSheet(true);
+      await saveOrderPreview(data, cfg); refreshInProcessSnapshot();
+    }
     renderBacktest(data);
     saveBtResult(data);
     setStatus(`${data.bars} bars · ${data.events.length} signals · ${data.trades.length} trades · ${data.ms} ms${CONTINUATION ? ' · refreshed ' + new Date().toLocaleTimeString() : ''}`, 'ok');
   } catch (e){
+    if (CONTINUATION) {
+      const oldSymbol = continuationRenderedConfig?.symbol || lastMonitorCfg?.symbol || 'unknown';
+      $('inProcessJsonStatus').textContent = `STALE: request for ${cfg.symbol} failed. Displayed results are from ${oldSymbol}; JSON preview was not updated.`;
+      $('inProcessStatus').textContent = `STALE: displayed rows are from ${oldSymbol}; scan request failed.`;
+    }
     setStatus(CONTINUATION ? 'Request failed; previous results are stale' : 'request failed', 'err'); console.error(e);
   } finally {
     btn.disabled = false;
@@ -1922,6 +2012,13 @@ function updateInProcess(data, cfg, recheck = false){
         simpleOrder = `${dir} MARKET`;
       } else simpleStatus = 'Crossed · market check off or outside limit';
     }
+    // Live trade (dry-run): mark only actionable MARKET rows. No broker
+    // orders are placed — Arena has no broker; this only labels the row
+    // and (if In GSheet is on) includes it in the sheet write below.
+    const liveTradeOn = !!($('monitorLiveTrade') && $('monitorLiveTrade').checked);
+    if (liveTradeOn && simpleOrder.endsWith(' MARKET')) {
+      simpleStatus = 'Live trade · ' + simpleStatus;
+    }
     const tr = document.createElement('tr');
     for (const val of [cfg.symbol || data.symbol || '—', String(q.dir || '').toUpperCase(), q.level,
                        formatInProcessValidTime(q.valid_t), validQuote ? Number(quote) : '—',
@@ -1935,6 +2032,239 @@ if (CONTINUATION){
   for (const id of ['monitorAlreadyTriggered','monitorMaxDiff']) $(id).addEventListener('change', () => {
     if (lastMonitorData && lastMonitorCfg) updateInProcess(lastMonitorData, lastMonitorCfg, true);
   });
+}
+
+/* ---- In Process: Live trade -> In GSheet -> sheet/tab picker (like Paper) ---- */
+const IN_PROCESS_NOTE_MONITOR = 'Monitoring only: no orders are placed. Signals use closed bars; the newest bar is excluded. An LTP crossing alone does not create a trade. Prices may be delayed; position and filter rules are not fully checked. Breakout triggers need stop-triggered orders, not ordinary limit orders.';
+const IN_PROCESS_NOTE_LIVE = 'Live trade (dry-run) on: actionable MARKET rows are marked "Live trade". No broker orders are placed — Arena has no broker. Signals use closed bars; the newest bar is excluded. An LTP crossing alone does not create a trade. Prices may be delayed; position and filter rules are not fully checked. Breakout triggers need stop-triggered orders, not ordinary limit orders.';
+function syncInProcessLive(){
+  if (!CONTINUATION || !$('monitorLiveTrade')) return;
+  const live = $('monitorLiveTrade').checked;
+  const gsheetRow = $('inProcessGsheetRow');
+  if (gsheetRow) gsheetRow.style.display = live ? '' : 'none';
+  const inGsheet = live && $('monitorInGsheet') && $('monitorInGsheet').checked;
+  const pick = $('inProcessSheetPick');
+  if (pick) pick.style.display = inGsheet ? '' : 'none';
+  const note = $('inProcessNote');
+  if (note) note.textContent = live ? IN_PROCESS_NOTE_LIVE : IN_PROCESS_NOTE_MONITOR;
+}
+function ipSheetBook(){
+  const other = ($('ip_sheet_book_other') && $('ip_sheet_book_other').value || '').trim();
+  return other || ($('ip_sheet_book') ? $('ip_sheet_book').value : '');
+}
+function ipSheetMsg(t, isErr){
+  const el = $('ip_sheetMsg');
+  if (!el) return;
+  el.textContent = t || '';
+  el.style.color = isErr ? 'var(--bad)' : 'var(--muted)';
+}
+async function fetchInProcessTabs(keepSelection = false){
+  if (!CONTINUATION || !$('ip_sheet_tab')) return;
+  const book = ipSheetBook();
+  const sel = $('ip_sheet_tab');
+  const prev = keepSelection ? sel.value : '';
+  if (!book) { ipSheetMsg('type a book name first', true); return; }
+  ipSheetMsg('reading tabs…');
+  try {
+    const r = await fetch(`/research/api/sheets/tabs?book=${encodeURIComponent(book)}`);
+    const d = await r.json();
+    const tabs = (d.ok && d.tabs && d.tabs.length) ? d.tabs : [];
+    if (!tabs.length){
+      sel.innerHTML = '<option value="">(no tabs found)</option>';
+      ipSheetMsg('no tabs found — check the book name and share the sheet with the service account (Editor)', true);
+      return;
+    }
+    sel.innerHTML = tabs.map(t => `<option value="${t}">${t}</option>`).join('');
+    if (prev && tabs.includes(prev)) sel.value = prev;
+    ipSheetMsg(tabs.length + ' tab(s) found');
+  } catch(e){
+    sel.innerHTML = '<option value="">(error)</option>';
+    ipSheetMsg('tabs failed: ' + e, true);
+  }
+}
+function inProcessSheetRows(){
+  const body = $('inProcessBody');
+  const rows = [];
+  if (!body) return rows;
+  const scannedAt = new Date().toLocaleString();
+  const live = $('monitorLiveTrade') && $('monitorLiveTrade').checked ? 'yes' : 'no';
+  for (const tr of body.querySelectorAll('tr')){
+    const cells = Array.from(tr.querySelectorAll('td')).map(td => td.textContent);
+    if (cells.length < 7) continue;
+    rows.push({
+      symbol: cells[0], signal: cells[1], level: cells[2], valid_t: cells[3],
+      ltp: cells[4], potential_order: cells[5], status: cells[6],
+      live_trade: live, scanned_at: scannedAt,
+    });
+  }
+  return rows;
+}
+let ipSheetWriting = false;
+async function writeInProcessSheet(auto = false){
+  if (!CONTINUATION || ipSheetWriting) return;
+  if (!($('monitorLiveTrade') && $('monitorLiveTrade').checked && $('monitorInGsheet') && $('monitorInGsheet').checked)) return;
+  const book = ipSheetBook(), tab = $('ip_sheet_tab') ? $('ip_sheet_tab').value : '';
+  if (!book || !tab){ ipSheetMsg('pick a book and a tab', true); return; }
+  ipSheetWriting = true;
+  const btn = $('ip_sheetWriteBtn');
+  if (btn) btn.disabled = true;
+  ipSheetMsg(auto ? 'writing latest scan to sheet…' : 'writing…');
+  try {
+    const r = await fetch('/research/api/continuation/in-process/write-sheet', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ book, tab, rows: inProcessSheetRows() }),
+    });
+    const d = await r.json();
+    if (!d.ok){ ipSheetMsg('sheet write failed: ' + (d.error || '?'), true); return; }
+    ipSheetMsg(`wrote ${d.count} row(s) → ${book} › ${tab}`);
+  } catch(e){
+    ipSheetMsg('sheet write failed: ' + e, true);
+  } finally {
+    ipSheetWriting = false;
+    if (btn) btn.disabled = false;
+  }
+}
+if (CONTINUATION){
+  $('monitorLiveTrade').addEventListener('change', () => {
+    syncInProcessLive();
+    if (lastMonitorData && lastMonitorCfg) updateInProcess(lastMonitorData, lastMonitorCfg, true);
+  });
+  $('monitorInGsheet').addEventListener('change', syncInProcessLive);
+  $('ip_sheetTabsBtn').addEventListener('click', () => fetchInProcessTabs(false));
+  $('ip_sheetWriteBtn').addEventListener('click', () => writeInProcessSheet(false));
+  for (const id of ['ip_sheet_book','ip_sheet_book_other']) $(id).addEventListener('change', () => {
+    const sel = $('ip_sheet_tab');
+    if (sel) sel.innerHTML = '<option value="">— press ⟳ Tabs —</option>';
+    ipSheetMsg('');
+  });
+}
+
+// A new browser session or enable/disable transition requires a fresh trades baseline.
+let previewTradeSession = `${Date.now()}-${Math.random()}`;
+if (CONTINUATION) for (const id of ['monitorLiveTrade', 'ordersFromTradesJson']) {
+  $(id).addEventListener('change', () => { previewTradeSession = `${Date.now()}-${Math.random()}`; });
+}
+// Save only preview messages. Never use this file as broker instructions.
+async function saveOrderPreview(data, cfg){
+  const live = $('monitorLiveTrade').checked;
+  const useProcess = live && $('ordersFromProcessJson').checked;
+  const useTrades = live && $('ordersFromTradesJson').checked;
+  if (!useProcess && !useTrades) return;
+  const monitorOk = data.in_process && data.in_process.status === 'ok';
+  if (useProcess && !monitorOk) $('inProcessJsonStatus').textContent += ' Process preview unavailable.';
+  if (useTrades && cfg.strategy_mode !== 'simple') $('inProcessJsonStatus').textContent += ' Trades preview supports Simple mode only.';
+
+  const rows = Array.from($('inProcessBody').querySelectorAll('tr'));
+  const candidates = [];
+  const fixedQty = cfg.sizing_mode === 'qty' && Number.isInteger(Number(cfg.fixed_qty)) && Number(cfg.fixed_qty) > 0 ? Number(cfg.fixed_qty) : null;
+  (useProcess && monitorOk ? data.in_process.signals || [] : []).forEach((signal, i) => {
+    const cells = rows[i] ? Array.from(rows[i].querySelectorAll('td')).map(td => td.textContent) : [];
+    const actionText = cells[5] || '';
+    const match = actionText.match(/^(BUY|SELL) (STOP-LIMIT|MARKET)/);
+    if (!match || !signal.valid_t) return;
+    const level = Number(signal.level), buffer = Number(data.in_process.buffer || 0);
+    const trigger = match[2] === 'STOP-LIMIT' && Number.isFinite(level) && Number.isFinite(buffer)
+      ? level + (match[1] === 'BUY' ? buffer : -buffer) : null;
+    candidates.push({action: `${match[1]} ${match[2]}`, quantity: fixedQty, trigger_price: trigger, signal_time: signal.valid_t});
+  });
+  // Only simple strategy has a safely matchable single simulated position.
+  const simple = cfg.strategy_mode === 'simple';
+  const trades = Array.isArray(data.trades) ? data.trades : [];
+  const mapTrade = t => ({key:t.key, side:t.side, entry_t:t.entry_t, exit_t:t.exit_t || null, entry_px:t.entry_px ?? null, exit_px:t.exit_px ?? null,
+    quantity: Number.isFinite(Number(t.total_qty)) && Number(t.total_qty) > 0 ? Number(t.total_qty) : null});
+  const open = simple ? trades.filter(t => t.reason === 'open (estimate)').map(mapTrade) : [];
+  const closed = simple ? trades.filter(t => t.reason && t.reason !== 'open (estimate)' && t.exit_t).map(mapTrade) : [];
+  try {
+    // Older backends accept this request but silently ignore entry messages.
+    const capabilitiesResponse = await fetch('/research/api/continuation/order-preview', {cache:'no-store'});
+    const capabilities = await capabilitiesResponse.json();
+    if (!capabilitiesResponse.ok || !capabilities.ok || capabilities.trade_preview_version !== 1)
+      throw new Error('Incompatible backend: replace Arena/research_routes.py with the latest FULL file and restart Arena.');
+    const response = await fetch('/research/api/continuation/order-preview', {method:'POST', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({context:JSON.stringify(cfg), symbol:String(cfg.symbol || data.symbol || ''), process_enabled:useProcess && !!monitorOk, trades_enabled:useTrades && simple, trade_session:previewTradeSession, candidates, open_trades:open, closed_trades:closed})});
+    const result = await response.json();
+    if (!response.ok || !result.ok) throw new Error(result.error || 'Preview save failed');
+  } catch(e){
+    $('inProcessJsonStatus').textContent += ' Preview messages not saved: ' + e.message;
+  }
+}
+
+// Viewer shows the server file, not the browser's potentially restored scan.
+let snapshotViewerGeneration = 0;
+async function refreshInProcessSnapshot(){
+  if (!CONTINUATION || !$('showPendingJson').checked) return;
+  const generation = ++snapshotViewerGeneration;
+  const status = $('snapshotViewerStatus'), view = $('snapshotViewerContent');
+  status.textContent = 'Reading JSON snapshot…';
+  try {
+    const response = await fetch('/research/api/continuation/order-preview', {cache:'no-store'});
+    const data = await response.json();
+    if (generation !== snapshotViewerGeneration) return;
+    if (!response.ok || !data.ok) throw new Error(data.error || 'Snapshot endpoint unavailable. Update research_routes.py and restart Arena.');
+    view.textContent = JSON.stringify(data.messages, null, 2);
+    status.textContent = data.trade_preview_version === 1 ? 'Showing data/research/order_preview_messages.json · simulation only; retained messages may be stale and are not broker orders.' : 'Incompatible backend: replace Arena/research_routes.py with the latest FULL file and restart Arena. Existing messages are shown but may be incomplete.';
+  } catch(e) {
+    if (generation !== snapshotViewerGeneration) return;
+    view.textContent = '(Snapshot unavailable; previous file may still exist.)';
+    status.textContent = 'Unable to read snapshot: ' + e.message;
+  }
+}
+async function resetInProcessSnapshot(){
+  if (!confirm('Clear ALL saved preview messages and their deduplication history? This does not cancel orders or change trades. The next scan may recreate messages; stop automatic recalculation first if you want them to stay cleared.')) return;
+  ++snapshotViewerGeneration;
+  const btn = $('snapshotReset'); btn.disabled = true;
+  $('snapshotViewerStatus').textContent = 'Resetting snapshot…';
+  try {
+    const response = await fetch('/research/api/continuation/order-preview', {method:'DELETE'});
+    const data = await response.json();
+    if (!response.ok || !data.ok) throw new Error(data.error || 'Reset failed');
+    $('inProcessJsonStatus').textContent = 'Preview messages cleared; raw scan snapshot was not changed. The next scan may recreate messages.';
+    await refreshInProcessSnapshot();
+  } catch(e) {
+    $('snapshotViewerStatus').textContent = 'Reset failed: ' + e.message;
+    await refreshInProcessSnapshotAfterResetError(e.message);
+  } finally { btn.disabled = false; }
+}
+async function refreshInProcessSnapshotAfterResetError(message){
+  await refreshInProcessSnapshot();
+  $('snapshotViewerStatus').textContent = 'Reset failed: ' + message + ' · ' + $('snapshotViewerStatus').textContent;
+}
+let processedViewerGeneration = 0;
+async function refreshProcessedOrders(){
+  if (!CONTINUATION || !$('showProcessedJson').checked) return;
+  const generation = ++processedViewerGeneration;
+  const status = $('processedJsonStatus'), view = $('processedJsonContent');
+  status.textContent = 'Reading processed order list…';
+  try {
+    const response = await fetch('/research/api/continuation/processed-orders', {cache:'no-store'});
+    const data = await response.json();
+    if (generation !== processedViewerGeneration) return;
+    if (!response.ok || !data.ok) throw new Error(data.error || 'Could not load processed order list.');
+    view.textContent = JSON.stringify(data.data, null, 2);
+    status.textContent = 'Showing data/research/processed_order_list.json · placeholder; no broker records are added automatically.';
+  } catch(e){
+    if (generation !== processedViewerGeneration) return;
+    view.textContent = '(Processed order list unavailable.)';
+    status.textContent = 'Unable to read processed order list: ' + e.message;
+  }
+}
+function syncJsonViewers(){
+  $('pendingJsonPanel').hidden = !$('showPendingJson').checked;
+  $('processedJsonPanel').hidden = !$('showProcessedJson').checked;
+  if (!$('showPendingJson').checked) ++snapshotViewerGeneration;
+  if (!$('showProcessedJson').checked) ++processedViewerGeneration;
+}
+function loadSelectedJson(){
+  syncJsonViewers();
+  refreshInProcessSnapshot();
+  refreshProcessedOrders();
+}
+if (CONTINUATION){
+  $('snapshotRefresh').addEventListener('click', loadSelectedJson);
+  $('snapshotReset').addEventListener('click', resetInProcessSnapshot);
+  $('showPendingJson').addEventListener('change', loadSelectedJson);
+  $('showProcessedJson').addEventListener('change', loadSelectedJson);
+  loadSelectedJson();
 }
 
 // Changes compare successful scans in this tab; neither a trade ledger nor live fills.
@@ -1962,6 +2292,101 @@ function continuationSoundAlert(){
 function outsideRange(time, start){
   const t = Date.parse(time), f = Date.parse(start);
   return Number.isFinite(t) && Number.isFinite(f) && t < f;
+}
+// Preview only: no persistence, broker access, or executable order queue.
+// BEGIN ORDER ACTION MODEL
+function orderActionSnapshot(data, cfg){
+  const m = data.in_process;
+  if (!m || m.status !== 'ok' || !Array.isArray(m.signals)) return null;
+  const symbol = String(cfg.symbol || data.symbol || '');
+  if (!symbol) return null;
+  const signals = {};
+  for (const q of m.signals){
+    const level = Number(q.level), buffer = Number(m.buffer || 0);
+    if (!['buy','sell'].includes(q.dir) || !q.valid_t || q.level == null || !Number.isFinite(level) || !Number.isFinite(buffer)) return null;
+    const threshold = q.dir === 'buy' ? level + buffer : level - buffer;
+    if (!(threshold > 0)) return null;
+    const id = JSON.stringify([symbol, q.dir, q.valid_t]);
+    const price = Number(data.continuation?.ltp);
+    const crossed = data.continuation?.ltp != null && Number.isFinite(price) && price > 0
+      ? (q.dir === 'buy' ? price > threshold : price < threshold) : null;
+    signals[id] = {symbol, side:q.dir.toUpperCase(), valid:String(q.valid_t), kind:q.kind, threshold, crossed};
+  }
+  const open = {};
+  for (const t of (data.trades || [])) {
+    if (t.reason !== 'open (estimate)' || !t.entry_t || !t.side) continue;
+    const id = JSON.stringify([symbol, t.key || '', t.side, t.entry_t]);
+    open[id] = {symbol, side:String(t.side).toUpperCase(), entry:String(t.entry_t)};
+  }
+  return {signals, open};
+}
+function orderActionDiff(previous, current, quoteOnly){
+  const out = [];
+  if (!current) return out;
+  for (const [id, q] of Object.entries(current.signals)) {
+    const old = previous && previous.signals[id];
+    if (!old && q.kind === 'pending' && q.crossed === false) out.push({type:'REVIEW_CREATE', id, ...q,
+      message:`REVIEW CREATE: ${q.side} stop-triggered order for ${q.symbol}, trigger ${q.side === 'BUY' ? '>' : '<'} ${q.threshold.toFixed(4)} · limit and quantity not set · signal ${q.valid}.`});
+    else if (!old && q.kind === 'pending') out.push({type:'REVIEW_SIGNAL', id, ...q, message:`REVIEW SIGNAL: ${q.symbol} ${q.side} trigger ${q.threshold.toFixed(4)} · quote ${q.crossed === true ? 'already crossed' : 'unavailable'}. Verify price and broker state before deciding an order.`});
+    else if (old && !quoteOnly && (old.threshold !== q.threshold || old.kind !== q.kind)) out.push({type:'REVIEW_CHANGE', id, ...q,
+      message:`REVIEW CHANGE: ${q.symbol} ${q.side} signal changed (${old.kind} → ${q.kind}); trigger ${q.threshold.toFixed(4)}. Check any existing order; no automatic modification or cancellation.`});
+    if (old && old.crossed == null && q.crossed != null && q.kind === 'pending') out.push({type:'REVIEW_QUOTE', id, ...q, message:`REVIEW QUOTE: ${q.symbol} ${q.side} trigger ${q.threshold.toFixed(4)} · available quote is ${q.crossed ? 'past the trigger' : 'before the trigger'}. Verify order details and broker state.`});
+    if (old && old.crossed === false && q.crossed === true) out.push({type:'REVIEW_CROSS', id, ...q, message:`REVIEW BREAKOUT: ${q.symbol} ${q.side} crossed ${q.threshold.toFixed(4)} on the available quote. Check the Trade block and broker; this does not confirm a fill.`});
+  }
+  if (previous && !quoteOnly) {
+    for (const [id, q] of Object.entries(previous.signals)) if (!current.signals[id])
+      out.push({type:'REVIEW_REMOVAL', id, ...q, message:`REVIEW REMOVAL: ${q.symbol} ${q.side} signal no longer present. Check whether an unfilled order should be cancelled; it may have triggered or expired.`});
+    for (const [id, t] of Object.entries(current.open)) if (!previous.open[id])
+      out.push({type:'SIMULATED_OPEN', id, ...t, message:`SIMULATED TRADE OPENED: ${t.symbol} ${t.side} · entry ${t.entry}. Not a broker fill.`});
+    for (const [id, t] of Object.entries(previous.open)) if (!current.open[id])
+      out.push({type:'SIMULATED_CHANGE', id, ...t, message:`SIMULATED TRADE NO LONGER OPEN: ${t.symbol} ${t.side} · entry ${t.entry}. Review the Trade block and actual broker position; this is not a close-order instruction.`});
+  }
+  return out;
+}
+// Suppress duplicate notifications without treating them as broker actions.
+// A changed threshold or signal kind is a distinct revision; repeated price
+// crossings and temporary disappearance/reappearance of the same event are not.
+function uniqueOrderActions(changes, seen){
+  return changes.filter(c => {
+    const eventType = ['REVIEW_CREATE','REVIEW_SIGNAL'].includes(c.type) ? 'SIGNAL_APPEARED' : c.type;
+    let key = JSON.stringify([eventType, c.id]);
+    if (c.type === 'REVIEW_CHANGE') key = JSON.stringify([c.type, c.id, c.threshold, c.kind]);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+// END ORDER ACTION MODEL
+let orderActionBaseline = null, orderActionContext = null, orderActionHistory = [];
+let orderActionSeen = new Set();
+function updateOrderActions(data, cfg, quoteOnly){
+  const status = $('orderActionStatus'), history = $('orderActionHistory');
+  if (!status || !history) return;
+  // A restored cached result or an LTP poll must never establish a baseline.
+  if (quoteOnly && !orderActionBaseline) return;
+  const snapshot = orderActionSnapshot(data, cfg);
+  if (!snapshot) { status.textContent = 'Preview unavailable; no cancellation inferred. Previous history may be stale.'; return; }
+  const context = JSON.stringify(cfg);
+  if (context !== orderActionContext) {
+    if (quoteOnly) return;
+    orderActionContext = context; orderActionBaseline = null; orderActionHistory = []; orderActionSeen = new Set();
+  }
+  const changes = uniqueOrderActions(orderActionDiff(orderActionBaseline, snapshot, quoteOnly), orderActionSeen);
+  if (quoteOnly) {
+    // Quote loss is not a signal removal or a crossing. Preserve the last known crossing state.
+    for (const [id, q] of Object.entries(snapshot.signals)) if (orderActionBaseline.signals[id] && q.crossed != null) orderActionBaseline.signals[id].crossed = q.crossed;
+  } else {
+    if (orderActionBaseline) for (const [id, q] of Object.entries(snapshot.signals)) if (q.crossed == null && orderActionBaseline.signals[id]) q.crossed = orderActionBaseline.signals[id].crossed;
+    orderActionBaseline = snapshot;
+  }
+  if (changes.length) {
+    const stamp = new Date().toLocaleTimeString();
+    orderActionHistory = changes.map(c => `${stamp} · ${c.message}`).concat(orderActionHistory).slice(0, 100);
+  }
+  history.replaceChildren(...orderActionHistory.map(text => {
+    const line = document.createElement('div'); line.textContent = text; return line;
+  }));
+  status.textContent = `Preview updated ${new Date().toLocaleTimeString()} · ${orderActionHistory.length} recent message(s) · detection time · one message per event per browser session. Quote updates alone do not confirm fills; full scans detect signal and simulated trade changes.`;
 }
 function updateContinuationChanges(data, cfg){
   const panel = $('continuationChanges');
@@ -2136,6 +2561,7 @@ async function pollContinuationLtp(manual = false){
     $('continuationQuoteStatus').style.color = fetchedPrice == null ? 'var(--bad)' : 'var(--muted)';
     if (sameResultSymbol && lastMonitorData && lastMonitorCfg) {
       updateInProcess(lastMonitorData, lastMonitorCfg, true);
+      updateOrderActions(lastMonitorData, lastMonitorCfg, true);
       renderTrades(_lastTradesData, lastMonitorCfg.strategy_mode || 'simple');
       renderEvents(_lastEventsData);
     }
@@ -2151,6 +2577,7 @@ async function pollContinuationLtp(manual = false){
     $('continuationQuoteStatus').style.color = 'var(--bad)';
     if (sameResultSymbol && lastMonitorData && lastMonitorCfg) {
       updateInProcess(lastMonitorData, lastMonitorCfg, true);
+      updateOrderActions(lastMonitorData, lastMonitorCfg, true);
       renderTrades(_lastTradesData, lastMonitorCfg.strategy_mode || 'simple');
       renderEvents(_lastEventsData);
     }
@@ -2614,6 +3041,9 @@ function renderBatchSummary(){
 /* ============================ WT ANALYTICS ============================ */
 function renderWTAnalytics(trades) {
   const wrap = $('wtAnalyticsWrap');
+  // Preserve the viewer and its listeners when rebuilding the analytics.
+  const snapshotSection = CONTINUATION ? $('snapshotViewerSection') : null;
+  if (snapshotSection) wrap.after(snapshotSection);
   if (!trades || !trades.length) {
     wrap.innerHTML = '';
     return;
@@ -2677,7 +3107,7 @@ function renderWTAnalytics(trades) {
   // Build HTML
   let html = `
     <div class="chartCap">WT Value Profitability Analysis — find the most profitable WT zones</div>
-    <div style="background:var(--panel2); border:1px solid var(--border); border-radius:8px; padding:12px; margin-bottom:12px; font-size:13px;">
+    <div id="wtFinalVerdict" style="background:var(--panel2); border:1px solid var(--border); border-radius:8px; padding:12px; margin-bottom:12px; font-size:13px;">
       <span style="color:var(--accent); font-weight:bold; text-transform:uppercase; letter-spacing:.05em;">Final Verdict:</span>
   `;
 
@@ -2745,6 +3175,7 @@ function renderWTAnalytics(trades) {
 
   html += `</tbody></table></div>`;
   wrap.innerHTML = html;
+  if (snapshotSection) $('wtFinalVerdict').after(snapshotSection);
 }
 
 let rz;
@@ -2889,6 +3320,9 @@ renderBtPresetList();
 if (CONTINUATION) {
   try { continuationApplied = JSON.parse(localStorage.getItem(CONTINUATION_APPLIED_KEY) || 'null'); } catch(e) { continuationApplied = null; }
   continuationBooting = false; updateAppliedStatus();
+  syncInProcessLive();
+  loadSelectedJson();
+  if ($('monitorInGsheet') && $('monitorInGsheet').checked) fetchInProcessTabs(true);
 }
 
 /* 3. Check if there are any jobs running in the background */

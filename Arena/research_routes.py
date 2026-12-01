@@ -1,7 +1,8 @@
 """Mahadev Scanner and Backtest routes, adapted from web/server.py for Arena.
 No broker, trade execution, or automatic trading routes are registered here.
 """
-import os, time, queue, threading, json
+import os, time, queue, threading, json, tempfile, hashlib
+from datetime import datetime, timezone
 from pathlib import Path
 import pandas as pd
 import pytz
@@ -25,6 +26,10 @@ SCANNER_JOBS = {}
 DATA_DIR = Path(__file__).resolve().parent / 'data' / 'research'
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 STATE_FILE = DATA_DIR / 'trigger_state.json'
+IN_PROCESS_SNAPSHOT_FILE = DATA_DIR / 'in_process_snapshot.json'
+PROCESSED_ORDERS_FILE = DATA_DIR / 'processed_order_list.json'
+PREVIEW_ORDERS_FILE = DATA_DIR / 'order_preview_messages.json'
+PREVIEW_ORDERS_LOCK = threading.Lock()
 FNO_SYMBOLS_FALLBACK = ["HAL.NS", "WIPRO.NS", "RELIANCE.NS", "TCS.NS", "INFY.NS", "SBIN.NS", "TATAMOTORS.NS", "VOLTAS.NS", "HDFCBANK.NS", "ICICIBANK.NS"]
 
 def _load_trigger_state():
@@ -594,6 +599,197 @@ def api_continuation_ltp():
         CONTINUATION_FETCH_LOCK.release()
 
 
+def _save_in_process_snapshot(result, config):
+    """Replace the latest scan snapshot; never an execution queue or broker order."""
+    monitor = result.get('in_process') or {'status': 'unavailable', 'signals': []}
+    continuation = result.get('continuation') or {}
+    snapshot = {
+        'schema_version': 1,
+        'purpose': 'simulation_snapshot_only_not_for_order_execution',
+        'saved_at_utc': datetime.now(timezone.utc).isoformat(),
+        'symbol': result.get('symbol') or config.get('symbol'),
+        'interval': result.get('interval') or config.get('interval'),
+        'period': result.get('period') or config.get('period'),
+        'strategy_mode': config.get('strategy_mode', 'simple'),
+        'scan_from': result.get('from'), 'scan_to': result.get('to'),
+        'in_process': monitor,
+        'quote': {'ltp': continuation.get('ltp'), 'symbol': continuation.get('ltp_symbol'),
+                  'status': continuation.get('ltp_status'), 'quote_time': None},
+        'simulated_open_positions': [
+            {k: t.get(k) for k in ('side', 'entry_t', 'entry_px', 'total_qty', 'key', 'reason')}
+            for t in result.get('trades', []) if t.get('reason') == 'open (estimate)'
+        ],
+        'warning': 'Latest scan only; quote time unknown and may be delayed. Not a broker order, fill, position or execution instruction.',
+    }
+    temp_name = None
+    try:
+        # Serialize before replacing the prior file; reject non-standard NaN/Infinity.
+        contents = json.dumps(snapshot, indent=2, allow_nan=False, ensure_ascii=False)
+        with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=IN_PROCESS_SNAPSHOT_FILE.parent,
+                                         prefix='.in_process_', suffix='.tmp', delete=False) as f:
+            temp_name = f.name
+            f.write(contents + '\n')
+        os.replace(temp_name, IN_PROCESS_SNAPSHOT_FILE)
+        return {'ok': True, 'path': 'data/research/in_process_snapshot.json',
+                'saved_at_utc': snapshot['saved_at_utc'], 'monitor_status': monitor.get('status')}
+    except (OSError, TypeError, ValueError) as exc:
+        if temp_name:
+            try: os.unlink(temp_name)
+            except OSError: pass
+        print('⚠️ In Process JSON snapshot failed:', exc)
+        return {'ok': False, 'error': 'Could not save JSON snapshot; previous file may be stale. Check server terminal.'}
+
+
+@research_bp.route("/api/continuation/in-process/snapshot", methods=["GET", "DELETE"])
+def api_continuation_in_process_snapshot():
+    """Read or clear only the non-executable In Process snapshot."""
+    if request.method == 'DELETE':
+        # Do not clear concurrently with a full scan (which would immediately rewrite it).
+        if not CONTINUATION_FETCH_LOCK.acquire(blocking=False):
+            return jsonify({'ok': False, 'error': 'A scan or quote request is running; try again when it finishes.'}), 409
+        try:
+            try:
+                IN_PROCESS_SNAPSHOT_FILE.unlink(missing_ok=True)
+            except OSError as exc:
+                print('⚠️ Could not reset In Process snapshot:', exc)
+                return jsonify({'ok': False, 'error': 'Could not reset snapshot; check server terminal.'}), 500
+            return jsonify({'ok': True, 'message': 'Snapshot cleared. The next successful full scan will create it again.'})
+        finally:
+            CONTINUATION_FETCH_LOCK.release()
+    try:
+        with IN_PROCESS_SNAPSHOT_FILE.open(encoding='utf-8') as f:
+            snapshot = json.load(f)
+        response = jsonify({'ok': True, 'exists': True, 'snapshot': snapshot})
+    except FileNotFoundError:
+        response = jsonify({'ok': True, 'exists': False, 'snapshot': None})
+    except (OSError, UnicodeError, ValueError) as exc:
+        print('⚠️ Could not read In Process snapshot:', exc)
+        return jsonify({'ok': False, 'error': 'Could not read JSON snapshot; check server terminal.'}), 500
+    response.headers['Cache-Control'] = 'no-store'
+    return response
+
+
+@research_bp.route("/api/continuation/order-preview", methods=["GET", "POST", "DELETE"])
+def api_continuation_order_preview():
+    """Persistent simulation previews only. This is not an executable broker queue."""
+    with PREVIEW_ORDERS_LOCK:
+        try:
+            try:
+                with PREVIEW_ORDERS_FILE.open(encoding='utf-8') as f:
+                    state = json.load(f)
+                if not isinstance(state, dict) or state.get('version') != 1 or not isinstance(state.get('messages'), list) or not isinstance(state.get('baselines'), dict):
+                    raise ValueError('unexpected preview file format')
+            except FileNotFoundError:
+                state = {'version': 1, 'messages': [], 'baselines': {}, 'message_order': 'newest_first'}
+            # Older files were appended oldest-first. Reverse exactly once in memory;
+            # the next successful save atomically persists the migrated ordering.
+            if 'message_order' not in state:
+                state['messages'].reverse()
+                state['message_order'] = 'newest_first'
+            elif state['message_order'] != 'newest_first':
+                raise ValueError('unknown preview message ordering')
+            if request.method == 'GET':
+                response = jsonify({'ok': True, 'messages': state['messages'], 'trade_preview_version': 1})
+                response.headers['Cache-Control'] = 'no-store'
+                return response
+            if request.method == 'DELETE':
+                PREVIEW_ORDERS_FILE.unlink(missing_ok=True)
+                return jsonify({'ok': True})
+            body = request.get_json(silent=True) or {}
+            context, symbol = body.get('context'), body.get('symbol')
+            candidates, open_trades, closed_trades = body.get('candidates'), body.get('open_trades'), body.get('closed_trades')
+            if not isinstance(context, str) or not context or len(context) > 50000 or not isinstance(symbol, str) or not symbol or any(not isinstance(v, list) for v in (candidates, open_trades, closed_trades)) or any(len(v) > 10000 for v in (candidates, open_trades, closed_trades)):
+                return jsonify({'ok': False, 'error': 'Invalid preview data.'}), 400
+            if any(not isinstance(v, dict) for v in candidates + open_trades + closed_trades):
+                return jsonify({'ok': False, 'error': 'Invalid preview entries.'}), 400
+            process_enabled = body.get('process_enabled') is True
+            trades_enabled = body.get('trades_enabled') is True
+            trade_session = body.get('trade_session')
+            if trades_enabled and (not isinstance(trade_session, str) or not trade_session or len(trade_session) > 200):
+                return jsonify({'ok': False, 'error': 'Invalid trades preview session.'}), 400
+            context = hashlib.sha256(context.encode('utf-8')).hexdigest()
+            def trade_key(t):
+                return json.dumps([symbol, t.get('key'), t.get('side'), t.get('entry_t')], ensure_ascii=False, separators=(',', ':'))
+            seen = {m.get('id') for m in state['messages'] if isinstance(m, dict)}
+            def add(kind, identity, side, quantity, trigger=None, limit=None, event_time=None, source='process', simulated_price=None):
+                digest = hashlib.sha256(json.dumps([context, kind, identity, trigger, limit, quantity], ensure_ascii=False, sort_keys=True, allow_nan=False).encode()).hexdigest()
+                if digest not in seen:
+                    state['messages'].insert(0, {'id': digest, 'symbol': symbol, 'action': kind, 'side': side, 'quantity': quantity, 'trigger_price': trigger, 'limit_price': limit, 'signal_or_exit_time': event_time, 'source': source, 'simulated_price': simulated_price, 'simulation_only': True})
+                    seen.add(digest)
+            for c in candidates if process_enabled else []:
+                if c.get('action') not in ('BUY STOP-LIMIT','SELL STOP-LIMIT','BUY MARKET','SELL MARKET') or not c.get('signal_time'):
+                    continue
+                side = c['action'].split()[0]
+                add(c['action'], [symbol, c['signal_time'], side], side, c.get('quantity'), c.get('trigger_price'), None, c['signal_time'])
+            if trades_enabled:
+                previous_state = state['baselines'].get(context)
+                previous = previous_state.get('open', []) if isinstance(previous_state, dict) and previous_state.get('session') == trade_session else None
+                if isinstance(previous, list):
+                    old = {trade_key(t): t for t in previous if isinstance(t, dict) and t.get('entry_t') and t.get('side')}
+                    current = {trade_key(t): t for t in open_trades if t.get('entry_t') and t.get('side') in ('long', 'short')}
+                    # On reversal, record the observed exit before the new open.
+                    # Newest-first storage consequently displays the open above it.
+                    for t in closed_trades:
+                        key = trade_key(t)
+                        if key in old and t.get('exit_t') and t.get('side') in ('long', 'short'):
+                            original = old[key]
+                            side = 'SELL' if t['side'] == 'long' else 'BUY'
+                            add('SIMULATED EXIT', [key, t.get('exit_t')], side, original.get('quantity'), event_time=t.get('exit_t'), source='trades', simulated_price=t.get('exit_px'))
+                    for key, t in current.items():
+                        if key not in old:
+                            side = 'BUY' if t['side'] == 'long' else 'SELL'
+                            add('SIMULATED OPEN', key, side, t.get('quantity'), event_time=t.get('entry_t'), source='trades', simulated_price=t.get('entry_px'))
+                state['baselines'][context] = {'session': trade_session, 'open': open_trades}
+            contents = json.dumps(state, ensure_ascii=False, indent=2, allow_nan=False)
+            temp_name = None
+            try:
+                with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=PREVIEW_ORDERS_FILE.parent, prefix='.preview_', suffix='.tmp', delete=False) as f:
+                    temp_name = f.name
+                    f.write(contents + '\n')
+                os.replace(temp_name, PREVIEW_ORDERS_FILE)
+                temp_name = None
+            finally:
+                if temp_name:
+                    try: os.unlink(temp_name)
+                    except OSError: pass
+            return jsonify({'ok': True, 'count': len(state['messages'])})
+        except (OSError, UnicodeError, ValueError, TypeError) as exc:
+            print('⚠️ Order preview file error:', exc)
+            return jsonify({'ok': False, 'error': 'Preview file could not be read or saved; previous contents were not cleared. Check server terminal.'}), 500
+
+
+@research_bp.route("/api/continuation/processed-orders", methods=["GET"])
+def api_continuation_processed_orders():
+    """Create an empty placeholder if absent, then read it; never infer fills."""
+    tmp_name = None
+    try:
+        if not PROCESSED_ORDERS_FILE.exists():
+            # Publish a complete file only if absent. Never overwrite an existing ledger.
+            empty = {'schema_version': 1, 'purpose': 'placeholder_not_broker_confirmed',
+                     'orders': [], 'warning': 'No broker connected; no orders are recorded automatically.'}
+            with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=PROCESSED_ORDERS_FILE.parent,
+                                             prefix='.processed_orders_', suffix='.tmp', delete=False) as f:
+                tmp_name = f.name
+                json.dump(empty, f, indent=2)
+                f.write('\n')
+            try:
+                os.link(tmp_name, PROCESSED_ORDERS_FILE)
+            except FileExistsError:
+                pass
+        with PROCESSED_ORDERS_FILE.open(encoding='utf-8') as f:
+            data = json.load(f)
+        response = jsonify({'ok': True, 'data': data})
+        response.headers['Cache-Control'] = 'no-store'
+        return response
+    except (OSError, UnicodeError, ValueError) as exc:
+        print('⚠️ Could not initialize/read processed order list:', exc)
+        return jsonify({'ok': False, 'error': 'Could not initialize or read processed order list; check server terminal.'}), 500
+    finally:
+        if tmp_name:
+            try: os.unlink(tmp_name)
+            except OSError: pass
+
+
 @research_bp.route("/api/backtest/run", methods=["POST"])
 @research_bp.route("/api/continuation/run", methods=["POST"])
 def api_backtest_run():
@@ -668,9 +864,64 @@ def _api_backtest_run_impl():
                 res = continuation_view(res, body.get("strategy_mode", "simple"))
                 # Display only; the quote does not alter simulated fills or P&L.
                 res["continuation"].update(_continuation_quote(body.get("symbol", "HAL.NS")))
+                res["continuation"]["in_process_json"] = _save_in_process_snapshot(res, body)
             else:
                 LAST_BACKTEST_CACHE.update({"data": res, "ts": time.time()})
         return jsonify(res)
+    except Exception as e:
+        import traceback; traceback.print_exc()
+        return jsonify({"ok": False, "error": str(e)})
+
+
+@research_bp.route("/api/continuation/in-process/write-sheet", methods=["POST"])
+def api_continuation_in_process_write_sheet():
+    """Write the current In Process rows to a Google Sheet tab.
+
+    Dry-run only: this never places broker orders (Arena has no broker).
+    The tab is cleared and rewritten with the latest scan, exactly like
+    the existing Batch write (sheets.write_results creates the tab if
+    it does not exist yet).
+    """
+    body = request.get_json(silent=True) or {}
+    book = (body.get("book") or "").strip()
+    tab = (body.get("tab") or "").strip()
+    if not book or not tab:
+        return jsonify({"ok": False, "error": "pick a book and a tab first"})
+    rows = body.get("rows")
+    if rows is None:
+        rows = []
+    if not isinstance(rows, list):
+        return jsonify({"ok": False, "error": "rows must be a list"})
+    scanned_at = (body.get("scanned_at") or "").strip() or time.strftime("%Y-%m-%d %H:%M:%S")
+    headers = ["Symbol", "Signal", "Level", "Valid candle", "LTP",
+               "Potential order", "Status", "Live trade", "Scanned at"]
+    data_rows = []
+    for r in rows:
+        if not isinstance(r, dict):
+            continue
+        data_rows.append([
+            r.get("symbol", ""),
+            r.get("signal", ""),
+            r.get("level", ""),
+            r.get("valid_t", ""),
+            r.get("ltp", ""),
+            r.get("potential_order", ""),
+            r.get("status", ""),
+            r.get("live_trade", ""),
+            r.get("scanned_at", scanned_at),
+        ])
+    if not data_rows:
+        data_rows = [["—", "", "", "", "", "", "No pending WT signal",
+                      body.get("live_trade", ""), scanned_at]]
+    try:
+        ok = sheets.write_results(
+            book, tab, headers, data_rows,
+            summary=f"In Process · Live trade (dry-run) · {scanned_at}")
+        if not ok:
+            return jsonify({"ok": False, "error": "sheet write failed — check the book/tab name and share the sheet with the service account (Editor)"})
+        print(f"📄 In Process wrote {len(data_rows)} rows to {book}::{tab}")
+        return jsonify({"ok": True, "book": book, "tab": tab,
+                        "output_sheet": tab, "count": len(data_rows)})
     except Exception as e:
         import traceback; traceback.print_exc()
         return jsonify({"ok": False, "error": str(e)})

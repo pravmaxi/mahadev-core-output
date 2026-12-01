@@ -42,3 +42,5 @@ The Scanner and Backtest tabs are adapted from the Mahadev web pages. They run o
 Yahoo requests are serialized across Scanner/Backtest and Paper/Live to avoid yfinance collisions, so concurrent research runs can delay prices or scans. Paper's Stop does not stop independent Scanner/Backtest jobs; stop those separately. As in Mahadev, a Scanner Stop may wait for its current Yahoo download to return. Navigating away from a Paper/Live tab also stops that page's browser-driven fast LTP polling; keep it open in a separate browser tab if needed.
 
 lsof -ti :8020 | xargs kill -9
+
+1
