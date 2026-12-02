@@ -473,6 +473,8 @@
         <label><input type="checkbox" id="monitorInGsheet"> In GSheet</label>
         <label style="margin-left:12px"><input type="checkbox" id="ordersFromProcessJson"> Orders from Process block · JSON preview</label>
         <label style="margin-left:12px"><input type="checkbox" id="ordersFromTradesJson"> Orders from Trades block · JSON preview</label>
+        <label style="margin-left:12px"><input type="checkbox" id="continuationPaperPreview"> Paper trade · preview</label>
+        <label style="margin-left:12px"><input type="checkbox" disabled> Real trade · not available</label>
         <div class="mut" style="margin:4px 0">Preview only. Trades are simulated, not broker orders. Changes are detected on full scans, not instantly; the first scan after enabling Trades establishes a baseline. Open and close between scans can be missed. Quantity and prices may be incomplete.</div>
         <span id="inProcessSheetPick" style="display:none;margin-left:12px">
           <label>Book
@@ -525,6 +527,14 @@
       <summary style="cursor:pointer;font-weight:600">All signals · show / hide</summary>
       <div id="eventsWrap" style="margin-top:8px"></div>
     </details>
+    <section style="background:var(--panel);border:1px solid var(--border);border-radius:8px;padding:10px;margin-top:12px" aria-label="Paper preview positions">
+      <b>Paper Positions · JSON preview only</b>
+      <p class="mut">Independent from the Trades block. Consumes only new simulated Trades messages, using the current Yahoo quote as a hypothetical fill; quote age is unknown. Browser tab must stay open. LTP does not create trades yet. Existing messages are ignored when starting.</p>
+      <div id="paperPreviewStatus" role="status">Loading paper preview…</div>
+      <div id="paperPreviewPosition">No open paper position.</div>
+      <details><summary>Closed paper positions · show / hide</summary><div id="paperPreviewClosed">No closed paper positions.</div></details>
+      <details><summary>Paper message audit · show / hide</summary><div id="paperPreviewAudit">No processed messages.</div></details>
+    </section>
     {% else %}
     <div id="tradesWrap"></div>
     <div id="eventsWrap" style="margin-top:20px"></div>
@@ -823,7 +833,7 @@ function renderBacktest(data){
     const fmt = n => Number(n || 0).toLocaleString(undefined, {maximumFractionDigits:2});
     $('cards').innerHTML = [['Completed trades',c.completed_trades],['Open positions',c.open_positions],['Realised P&L (incl. closed cycle legs)',fmt(c.realized_pnl)],['Estimated open P&L',fmt(c.estimated_open_pnl)],['Last data candle',c.valuation_time || '—'],['Last strategy candle close',c.valuation_price ?? '—']].map(([k,v]) => `<div class="card"><div class="k">${k}</div><div class="v">${v}</div></div>`).join('');
   } else renderCards(data.metrics, data.trades);
-  renderLatestSignal(data.events);
+  renderLatestSignal(data.events, data.signal_buffer_pts, data.symbol);
   renderTrades(data.trades, data.strategy_mode || 'simple');
   renderWTAnalytics(CONTINUATION ? data.trades.filter(t => t.reason !== 'open (estimate)') : data.trades);
   renderEvents(data.events);
@@ -1548,9 +1558,17 @@ function renderCards(m, trades){
     `<div class="card"><div class="k">${k}</div><div class="v ${c}">${v}</div></div>`).join('');
 }
 
-function renderLatestSignal(events){
+function latestSignalPrices(event, buffer, symbol){
+  const level = Number(event.level);
+  const valid = buffer != null && Number.isFinite(Number(buffer)) && Number.isFinite(level) && ['buy','sell'].includes(event.direction);
+  const digits = /(?:=X|_FX)$/i.test(String(symbol || '')) ? 5 : 2;
+  return {level: Number.isFinite(level) ? level.toFixed(digits) : '—',
+          threshold: valid ? (level + (event.direction === 'buy' ? 1 : -1) * Number(buffer)).toFixed(digits) : '—'};
+}
+function renderLatestSignal(events, buffer, symbol){
   if (!events.length){ $('latestSig').style.display = 'none'; return; }
   const e = events[events.length - 1];
+  const prices = latestSignalPrices(e, buffer, symbol);
   $('latestSig').style.display = '';
   const cell = (label, val, klass = '') =>
     `<div><div class="k">${label}</div>
@@ -1567,9 +1585,9 @@ function renderLatestSignal(events){
     cell('Perfect?',  e.perfect) +
     cell('Valid candle',  e.valid_t.slice(0, 16).replace('T', ' ')) +
     cell('Trigger bar',   e.trigger_t.slice(0, 16).replace('T', ' ')) +
-    cell('Trigger level', e.level.toFixed(2)) +
-    cell('Entry @',
-         (e.level + (e.direction === 'buy' ? 1 : -1)).toFixed(2),
+    cell('Signal level', prices.level) +
+    cell('Breakout threshold · not fill',
+         prices.threshold,
          e.direction === 'buy' ? 'buy' : 'sell');
 }
 
@@ -1896,7 +1914,9 @@ async function runBacktest(){
         ? `JSON snapshot saved: Arena/${jsonStatus.path} · ${jsonStatus.saved_at_utc} · monitor ${jsonStatus.monitor_status || 'unknown'}. Latest full scan only; not for broker execution.`
         : `JSON snapshot not saved: ${jsonStatus?.error || 'update research_routes.py and restart Arena'}; any previous file may be stale.`;
       updateContinuationChanges(data, cfg); updateInProcess(data, cfg); updateOrderActions(data, cfg, false); writeInProcessSheet(true);
-      await saveOrderPreview(data, cfg); refreshInProcessSnapshot();
+      const previewSaved = await saveOrderPreview(data, cfg);
+      if (previewSaved) await paperPreviewTick(cfg.symbol, data.continuation?.ltp);
+      refreshInProcessSnapshot();
     }
     renderBacktest(data);
     saveBtResult(data);
@@ -2149,7 +2169,7 @@ async function saveOrderPreview(data, cfg){
   const live = $('monitorLiveTrade').checked;
   const useProcess = live && $('ordersFromProcessJson').checked;
   const useTrades = live && $('ordersFromTradesJson').checked;
-  if (!useProcess && !useTrades) return;
+  if (!useProcess && !useTrades) return false;
   const monitorOk = data.in_process && data.in_process.status === 'ok';
   if (useProcess && !monitorOk) $('inProcessJsonStatus').textContent += ' Process preview unavailable.';
   if (useTrades && cfg.strategy_mode !== 'simple') $('inProcessJsonStatus').textContent += ' Trades preview supports Simple mode only.';
@@ -2184,9 +2204,68 @@ async function saveOrderPreview(data, cfg){
       body:JSON.stringify({context:JSON.stringify(cfg), symbol:String(cfg.symbol || data.symbol || ''), process_enabled:useProcess && !!monitorOk, trades_enabled:useTrades && simple, trade_session:previewTradeSession, candidates, open_trades:open, closed_trades:closed})});
     const result = await response.json();
     if (!response.ok || !result.ok) throw new Error(result.error || 'Preview save failed');
+    return true;
   } catch(e){
     $('inProcessJsonStatus').textContent += ' Preview messages not saved: ' + e.message;
+    return false;
   }
+}
+
+// Paper-only consumer: no connection to a broker and no change to backtest trades.
+let paperPreviewEnabled = false, paperPreviewBusy = false;
+function renderPaperPreview(state){
+  paperPreviewEnabled = !!state.enabled;
+  $('continuationPaperPreview').checked = paperPreviewEnabled;
+  $('paperPreviewStatus').textContent = paperPreviewEnabled ? `RUNNING for ${state.symbol} · paper only · Yahoo quote time unknown` : 'STOPPED · paper position, if any, is retained.';
+  const p = state.position;
+  $('paperPreviewPosition').textContent = p ? `${p.symbol} · ${p.side} · quantity ${p.quantity} · simulated entry ${p.entry_price} · ${p.entry_time_utc}` : 'No open paper position.';
+  const closed = $('paperPreviewClosed');
+  closed.replaceChildren(...(state.closed || []).map(t => { const d = document.createElement('div'); d.textContent = `${t.symbol} · ${t.side} · quantity ${t.quantity} · entry ${t.entry_price} · exit ${t.exit_price} · P&L ${t.pnl} · ${t.exit_time_utc}`; return d; }));
+  if (!closed.childNodes.length) closed.textContent = 'No closed paper positions.';
+  const audit = $('paperPreviewAudit');
+  audit.replaceChildren(...(state.audit || []).slice(0, 50).map(t => { const d = document.createElement('div'); d.textContent = `${t.processed_at_utc} · ${t.outcome} · ${t.id}`; return d; }));
+  if (!audit.childNodes.length) audit.textContent = 'No processed messages.';
+}
+async function loadPaperPreview(){
+  try {
+    const r = await fetch('/research/api/continuation/paper-preview', {cache:'no-store'});
+    const data = await r.json();
+    if (!r.ok || !data.ok) throw new Error(data.error || 'Update research_routes.py and restart Arena.');
+    renderPaperPreview(data.state);
+  } catch(e) { $('paperPreviewStatus').textContent = 'Unable to load paper preview: ' + e.message; }
+}
+async function setPaperPreview(enabled){
+  if (paperPreviewBusy) { $('continuationPaperPreview').checked = paperPreviewEnabled; return; }
+  if (enabled && (!$('monitorLiveTrade').checked || !$('ordersFromTradesJson').checked || !continuationApplied || continuationApplied.strategy_mode !== 'simple')) {
+    $('continuationPaperPreview').checked = false;
+    $('paperPreviewStatus').textContent = 'Apply Simple settings and enable Live trade and Orders from Trades block first.'; return;
+  }
+  if (enabled && !confirm('Start paper-only preview for ' + continuationApplied.symbol + '? Existing JSON messages are ignored. Yahoo quotes may be stale; no broker orders.')) { $('continuationPaperPreview').checked = false; return; }
+  paperPreviewBusy = true; $('continuationPaperPreview').disabled = true;
+  try {
+    const r = await fetch('/research/api/continuation/paper-preview', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({operation:enabled ? 'start':'stop',symbol:continuationApplied?.symbol})});
+    const data = await r.json(); if (!r.ok || !data.ok) throw new Error(data.error || 'Paper preview request failed');
+    renderPaperPreview(data.state);
+  } catch(e) { $('continuationPaperPreview').checked = paperPreviewEnabled; $('paperPreviewStatus').textContent = 'Paper preview error: ' + e.message; }
+  finally { paperPreviewBusy = false; $('continuationPaperPreview').disabled = false; }
+}
+async function paperPreviewTick(symbol, ltp){
+  if (!paperPreviewEnabled || paperPreviewBusy || !$('monitorLiveTrade').checked || !$('ordersFromTradesJson').checked) return;
+  if (ltp == null || !Number.isFinite(Number(ltp)) || Number(ltp) <= 0) { $('paperPreviewStatus').textContent = 'Paper preview waiting: quote unavailable; messages not consumed.'; return; }
+  paperPreviewBusy = true;
+  try {
+    const r = await fetch('/research/api/continuation/paper-preview', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({operation:'tick',symbol,ltp:Number(ltp)})});
+    const data = await r.json(); if (!r.ok || !data.ok) throw new Error(data.error || 'Paper tick failed');
+    renderPaperPreview(data.state);
+  } catch(e) { $('paperPreviewStatus').textContent = 'Paper preview error: ' + e.message; }
+  finally { paperPreviewBusy = false; }
+}
+if (CONTINUATION) {
+  $('continuationPaperPreview').addEventListener('change', e => setPaperPreview(e.target.checked));
+  for (const id of ['monitorLiveTrade', 'ordersFromTradesJson']) $(id).addEventListener('change', () => {
+    if (paperPreviewEnabled && (!$('monitorLiveTrade').checked || !$('ordersFromTradesJson').checked))
+      $('paperPreviewStatus').textContent = 'PAUSED: enable Live trade and Trades JSON to process; the paper position remains open. Uncheck Paper trade to stop.';
+  });
 }
 
 // Viewer shows the server file, not the browser's potentially restored scan.
@@ -2562,6 +2641,7 @@ async function pollContinuationLtp(manual = false){
     if (sameResultSymbol && lastMonitorData && lastMonitorCfg) {
       updateInProcess(lastMonitorData, lastMonitorCfg, true);
       updateOrderActions(lastMonitorData, lastMonitorCfg, true);
+      await paperPreviewTick(lastMonitorCfg.symbol, lastMonitorData.continuation?.ltp);
       renderTrades(_lastTradesData, lastMonitorCfg.strategy_mode || 'simple');
       renderEvents(_lastEventsData);
     }
@@ -3318,6 +3398,8 @@ if (!CONTINUATION) autoFno();
 else $('cfg_fno_mode').dispatchEvent(new Event('change'));
 renderBtPresetList();
 if (CONTINUATION) {
+  $('continuationPaperPreview').checked = false;
+  loadPaperPreview();
   try { continuationApplied = JSON.parse(localStorage.getItem(CONTINUATION_APPLIED_KEY) || 'null'); } catch(e) { continuationApplied = null; }
   continuationBooting = false; updateAppliedStatus();
   syncInProcessLive();

@@ -257,8 +257,11 @@ def download_batch(symbols, interval="1h", period="1mo", force_refresh=False):
 
 
 # ── LTP ─────────────────────────────────────────────────────────────────────
-def get_live_ltp(symbols):
-    """1m bars → 5d daily close → fast_info, in that order."""
+def get_live_ltp(symbols, preserve_precision=False):
+    """1m bars → 5d daily close → fast_info; optionally retain source precision."""
+    def quote_value(value):
+        price = float(value)
+        return price if preserve_precision else round(price, 2)
     if not symbols:
         return {}
     out = {}
@@ -278,14 +281,14 @@ def get_live_ltp(symbols):
             flat = _flatten(df.copy())
             if "Close" in flat.columns:
                 last = flat["Close"].dropna()
-                out[s] = round(float(last.iloc[-1]), 2) if len(last) else None
+                out[s] = quote_value(last.iloc[-1]) if len(last) else None
         else:
             for s in symbols:
                 try:
                     sub = _flatten(df[s].copy())
                     if "Close" in sub.columns:
                         close = sub["Close"].dropna()
-                        out[s] = round(float(close.iloc[-1]), 2) if len(close) else None
+                        out[s] = quote_value(close.iloc[-1]) if len(close) else None
                 except Exception:
                     out[s] = None
 
@@ -303,7 +306,7 @@ def get_live_ltp(symbols):
                     if "Close" in flat.columns:
                         close = flat["Close"].dropna()
                         if len(close):
-                            out[s] = round(float(close.iloc[-1]), 2)
+                            out[s] = quote_value(close.iloc[-1])
                 else:
                     for s in missing:
                         try:
@@ -311,7 +314,7 @@ def get_live_ltp(symbols):
                             if "Close" in sub.columns:
                                 close = sub["Close"].dropna()
                                 if len(close):
-                                    out[s] = round(float(close.iloc[-1]), 2)
+                                    out[s] = quote_value(close.iloc[-1])
                         except Exception:
                             pass
         except Exception as e:
@@ -328,7 +331,7 @@ def get_live_ltp(symbols):
                     px = (getattr(t.fast_info, "last_price", None)
                           or getattr(t.fast_info, "previous_close", None))
                 if px is not None:
-                    return sym, round(float(px), 2)
+                    return sym, quote_value(px)
             except Exception:
                 pass
             return sym, None

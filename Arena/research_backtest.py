@@ -1237,6 +1237,7 @@ def run(symbol, interval="1h", period="6mo", df_override=None,
 
     return {
         "ok": True, "symbol": symbol, "interval": interval, "period": period,
+        "signal_buffer_pts": buffer_pts,
         **({"in_process": monitor} if include_in_process else {}),
         "bars": n, "from": str(df.index[0]), "to": str(df.index[-1]),
         "candles": candles_out, "events": events_out,

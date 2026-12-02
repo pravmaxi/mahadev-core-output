@@ -1,7 +1,7 @@
 """Mahadev Scanner and Backtest routes, adapted from web/server.py for Arena.
 No broker, trade execution, or automatic trading routes are registered here.
 """
-import os, time, queue, threading, json, tempfile, hashlib
+import os, time, queue, threading, json, tempfile, hashlib, math
 from datetime import datetime, timezone
 from pathlib import Path
 import pandas as pd
@@ -30,6 +30,8 @@ IN_PROCESS_SNAPSHOT_FILE = DATA_DIR / 'in_process_snapshot.json'
 PROCESSED_ORDERS_FILE = DATA_DIR / 'processed_order_list.json'
 PREVIEW_ORDERS_FILE = DATA_DIR / 'order_preview_messages.json'
 PREVIEW_ORDERS_LOCK = threading.Lock()
+PAPER_PREVIEW_FILE = DATA_DIR / 'continuation_paper_preview.json'
+PAPER_PREVIEW_LOCK = threading.Lock()
 FNO_SYMBOLS_FALLBACK = ["HAL.NS", "WIPRO.NS", "RELIANCE.NS", "TCS.NS", "INFY.NS", "SBIN.NS", "TATAMOTORS.NS", "VOLTAS.NS", "HDFCBANK.NS", "ICICIBANK.NS"]
 
 def _load_trigger_state():
@@ -579,7 +581,7 @@ def _continuation_quote(symbol):
         symbol = symbol[:-3]
     quote_symbol = _SYMBOL_MAP.get(symbol, symbol)
     try:
-        raw = get_live_ltp([quote_symbol]).get(quote_symbol)
+        raw = get_live_ltp([quote_symbol], preserve_precision=True).get(quote_symbol) if quote_symbol.endswith('=X') else get_live_ltp([quote_symbol]).get(quote_symbol)
         price = float(raw) if raw is not None and math.isfinite(float(raw)) and float(raw) > 0 else None
         return {"ltp": price, "ltp_status": "ok" if price is not None else "unavailable", "ltp_symbol": quote_symbol}
     except Exception as exc:
@@ -756,6 +758,128 @@ def api_continuation_order_preview():
         except (OSError, UnicodeError, ValueError, TypeError) as exc:
             print('⚠️ Order preview file error:', exc)
             return jsonify({'ok': False, 'error': 'Preview file could not be read or saved; previous contents were not cleared. Check server terminal.'}), 500
+
+
+def _paper_preview_load():
+    try:
+        with PAPER_PREVIEW_FILE.open(encoding='utf-8') as f:
+            state = json.load(f)
+    except FileNotFoundError:
+        return {'version': 1, 'enabled': False, 'symbol': None, 'seen': [], 'position': None, 'closed': [], 'audit': []}
+    if not isinstance(state, dict) or state.get('version') != 1 or not isinstance(state.get('seen'), list) or not isinstance(state.get('closed'), list) or not isinstance(state.get('audit'), list):
+        raise ValueError('invalid paper state')
+    return state
+
+
+def _paper_preview_messages():
+    try:
+        with PREVIEW_ORDERS_FILE.open(encoding='utf-8') as f:
+            data = json.load(f)
+    except FileNotFoundError:
+        return []
+    if not isinstance(data, dict) or data.get('version') != 1 or not isinstance(data.get('messages'), list):
+        raise ValueError('invalid preview messages')
+    messages = data['messages']
+    if data.get('message_order') == 'newest_first':
+        return list(reversed(messages))
+    if 'message_order' not in data:
+        return messages
+    raise ValueError('unknown message order')
+
+
+def _paper_preview_save(state):
+    contents = json.dumps(state, ensure_ascii=False, indent=2, allow_nan=False)
+    name = None
+    try:
+        with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=PAPER_PREVIEW_FILE.parent, prefix='.paper_preview_', suffix='.tmp', delete=False) as f:
+            name = f.name
+            f.write(contents + '\n')
+        os.replace(name, PAPER_PREVIEW_FILE)
+        name = None
+    finally:
+        if name:
+            try: os.unlink(name)
+            except OSError: pass
+
+
+@research_bp.route('/api/continuation/paper-preview', methods=['GET', 'POST'])
+def api_continuation_paper_preview():
+    """Independent, paper-only consumer. Never performs broker operations."""
+    with PAPER_PREVIEW_LOCK:
+        try:
+            state = _paper_preview_load()
+            if request.method == 'GET':
+                r = jsonify({'ok': True, 'state': state}); r.headers['Cache-Control'] = 'no-store'; return r
+            body = request.get_json(silent=True) or {}
+            operation = body.get('operation')
+            if operation == 'stop':
+                state['enabled'] = False
+            elif operation == 'start':
+                symbol = body.get('symbol')
+                if not isinstance(symbol, str) or not symbol.strip() or len(symbol) > 100:
+                    return jsonify({'ok': False, 'error': 'A symbol is required.'}), 400
+                symbol = symbol.strip().upper()
+                if state.get('position') and state.get('symbol') != symbol:
+                    return jsonify({'ok': False, 'error': 'Paper position is still open for another symbol; do not switch symbols.'}), 409
+                if state.get('enabled'):
+                    return jsonify({'ok': False, 'error': 'Paper preview is already running; stop it before restarting.'}), 409
+                with PREVIEW_ORDERS_LOCK:
+                    messages = _paper_preview_messages()
+                if any(not isinstance(m, dict) or not isinstance(m.get('id'), str) or not m['id'] for m in messages):
+                    raise ValueError('preview message missing an ID')
+                # Ignore all prior messages, including an initial exit for a historical trade.
+                state.update(enabled=True, symbol=symbol, seen=list(dict.fromkeys(m['id'] for m in messages)))
+            elif operation == 'tick':
+                if not state.get('enabled'):
+                    return jsonify({'ok': False, 'error': 'Paper preview is stopped.'}), 409
+                if str(body.get('symbol') or '').upper() != state.get('symbol'):
+                    return jsonify({'ok': False, 'error': 'Paper symbol differs from the scan symbol; stop and review.'}), 409
+                price = body.get('ltp')
+                if isinstance(price, bool) or not isinstance(price, (int, float)) or not math.isfinite(price) or price <= 0:
+                    return jsonify({'ok': False, 'error': 'A positive quote is required; no messages were consumed.'}), 400
+                with PREVIEW_ORDERS_LOCK:
+                    messages = _paper_preview_messages()
+                if any(not isinstance(m, dict) or not isinstance(m.get('id'), str) or not m['id'] for m in messages):
+                    raise ValueError('preview message missing an ID')
+                seen = set(state['seen'])
+                now = datetime.now(timezone.utc).isoformat()
+                for message in messages:
+                    mid = message['id']
+                    if mid in seen: continue
+                    action, side = message.get('action'), message.get('side')
+                    qty = message.get('quantity')
+                    outcome = 'ignored: unsupported preview message'
+                    if message.get('symbol') != state['symbol']:
+                        outcome = 'ignored: different symbol'
+                    elif message.get('source') != 'trades' or message.get('simulation_only') is not True:
+                        outcome = 'ignored: not a simulated Trades preview'
+                    elif action == 'SIMULATED OPEN':
+                        if state.get('position'):
+                            outcome = 'ignored: position already open'
+                        elif side not in ('BUY', 'SELL') or isinstance(qty, bool) or not isinstance(qty, (int, float)) or not math.isfinite(qty) or qty <= 0:
+                            outcome = 'ignored: invalid side or quantity'
+                        else:
+                            state['position'] = {'symbol': state['symbol'], 'side': side, 'quantity': qty, 'entry_price': price, 'entry_time_utc': now, 'entry_message_id': mid}
+                            outcome = 'paper position opened'
+                    elif action == 'SIMULATED EXIT':
+                        position = state.get('position')
+                        if not position:
+                            outcome = 'ignored: no paper position'
+                        elif side != ('SELL' if position['side'] == 'BUY' else 'BUY'):
+                            outcome = 'ignored: exit side does not match position'
+                        else:
+                            state['closed'].insert(0, {**position, 'exit_price': price, 'exit_time_utc': now, 'exit_message_id': mid,
+                                'pnl': round((price - position['entry_price']) * position['quantity'] * (1 if position['side'] == 'BUY' else -1), 4)})
+                            state['position'] = None; outcome = 'paper position closed'
+                    state['seen'].append(mid); seen.add(mid)
+                    state['audit'].insert(0, {'id': mid, 'outcome': outcome, 'processed_at_utc': now})
+            else:
+                return jsonify({'ok': False, 'error': 'Unknown operation.'}), 400
+            _paper_preview_save(state)
+            return jsonify({'ok': True, 'state': state})
+        except (OSError, ValueError, TypeError, KeyError) as exc:
+            print('⚠️ Continuation paper preview error:', exc)
+            return jsonify({'ok': False, 'error': 'Paper preview could not be read or saved. No broker action occurred; check server terminal.'}), 500
 
 
 @research_bp.route("/api/continuation/processed-orders", methods=["GET"])
