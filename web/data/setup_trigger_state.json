@@ -1,12 +1,12 @@
 {
   "BANKBEES.NS|wt": {
-    "direction": "buy",
-    "datetime": "2026-11-19 10:15",
-    "level": 648.45
+    "direction": "sell",
+    "datetime": "2026-12-02 09:15",
+    "level": 657.09
   },
   "AARTIIND.NS|wt": {
-    "direction": "sell",
-    "datetime": "2026-11-12 09:15",
-    "level": 482.4
+    "direction": "buy",
+    "datetime": "2026-12-02 12:15",
+    "level": 445.6
   }
 }

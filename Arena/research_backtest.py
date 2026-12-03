@@ -499,6 +499,24 @@ def _mk_trade(df, entry_i, exit_i, entry_px, exit_px, side_sign,
     return t
 
 
+def _simple_trade_extra(entry, qty, pending):
+    """Simple-mode ledger metadata; it does not alter backtest calculations."""
+    return {
+        "total_qty": int(qty),
+        "wt_val": entry.get("wt_val"),
+        "pending_after": round(pending, 2),
+        "entries_detail": [{
+            "t": entry["entry_t"],
+            "px": round(entry["price"], 2),
+            "qty": int(qty),
+        }],
+        "signal_id": entry.get("signal_id"),
+        "valid_t": entry.get("valid_t"),
+        "trigger_level": entry.get("trigger_level"),
+        "signal_buffer": entry.get("signal_buffer"),
+    }
+
+
 def _simulate_simple(df, events_by_bar, n, C, res_series=None, sup_series=None):
     cash = float(C["capital"])
     units = 0.0; side = 0; entry = None
@@ -570,13 +588,8 @@ def _simulate_simple(df, events_by_bar, n, C, res_series=None, sup_series=None):
                 trades.append(_mk_trade(df, entry["bar_i"], i, ep, fill, side,
                                         entry["source"], entry["perfect"],
                                         net, notional, reason,
-                                        extra={"total_qty": _q,
-                                               "wt_val": entry.get("wt_val"),
-                                               "pending_after": round(pending, 2),
-                                               "entries_detail": [
-                                                   {"t": str(df.index[entry["bar_i"]]),
-                                                    "px": round(entry["price"], 2),
-                                                    "qty": _q}]}))
+                                        extra={**_simple_trade_extra(entry, _q, pending),
+                                               "cash_delta": net}))
                 _maybe_block_on_close(side, entry["source"], i)
                 units = 0.0; side = 0; entry = None
 
@@ -596,13 +609,8 @@ def _simulate_simple(df, events_by_bar, n, C, res_series=None, sup_series=None):
                 trades.append(_mk_trade(df, entry["bar_i"], i, entry["price"], fill, side,
                                         entry["source"], entry["perfect"],
                                         net, notional, "opp_signal",
-                                        extra={"total_qty": _q,
-                                               "wt_val": entry.get("wt_val"),
-                                               "pending_after": round(pending, 2),
-                                               "entries_detail": [
-                                                   {"t": str(df.index[entry["bar_i"]]),
-                                                    "px": round(entry["price"], 2),
-                                                    "qty": _q}]}))
+                                        extra={**_simple_trade_extra(entry, _q, pending),
+                                               "cash_delta": net}))
                 _maybe_block_on_close(side, entry["source"], i)
                 units = 0.0; side = 0; entry = None
                 break
@@ -643,12 +651,41 @@ def _simulate_simple(df, events_by_bar, n, C, res_series=None, sup_series=None):
                     cash += notional - comm
                 units = ev_sign * qty
                 side = ev_sign
+                valid_t = str(df.index[ev["valid_i"]]) if ev.get("valid_i") is not None else ""
                 entry = {"bar_i": i, "price": fill, "source": ev["source"],
                          "perfect": ev["perfect"], "commission": comm,
-                         "best_price": fill, "wt_val": ev.get("wt_val")}
+                         "best_price": fill, "wt_val": ev.get("wt_val"),
+                         "entry_t": str(df.index[i]),
+                         "valid_t": valid_t,
+                         "signal_id": "%s|%s|%s" % (ev["source"], ev["direction"], valid_t),
+                         "trigger_level": ev.get("trigger_level"),
+                         "signal_buffer": ev.get("buffer")}
                 break
 
         equity.append(cash + units * bar_c)
+
+    # Exact pre-EOD state lets Continuation adopt the open position without
+    # treating the backtest's hypothetical closing fill as a real ledger exit.
+    continuation_state = {
+        "cash": cash,
+        "recovery_pending": pending,
+        "position": ({
+            "sign": side,
+            "qty": int(abs(units)),
+            "entry": entry["price"],
+            "entry_t": entry["entry_t"],
+            "entry_i": entry["bar_i"],
+            "entry_comm": entry["commission"],
+            "best": entry.get("best_price", entry["price"]),
+            "source": entry["source"],
+            "perfect": entry["perfect"],
+            "wt_val": entry.get("wt_val"),
+            "valid_t": entry.get("valid_t"),
+            "signal_id": entry.get("signal_id"),
+            "level": entry.get("trigger_level"),
+            "buffer": entry.get("signal_buffer"),
+        } if side != 0 and entry is not None else None),
+    }
 
     if side != 0 and entry is not None:
         fill = float(df["Close"].iloc[-1])
@@ -662,16 +699,10 @@ def _simulate_simple(df, events_by_bar, n, C, res_series=None, sup_series=None):
         trades.append(_mk_trade(df, entry["bar_i"], n - 1, entry["price"], fill, side,
                                 entry["source"], entry["perfect"],
                                 net, notional, "eod",
-                                extra={"total_qty": _q,
-                                       "wt_val": entry.get("wt_val"),
-                                       "pending_after": round(pending, 2),
-                                       "entries_detail": [
-                                           {"t": str(df.index[entry["bar_i"]]),
-                                            "px": round(entry["price"], 2),
-                                            "qty": _q}]}))
+                                extra=_simple_trade_extra(entry, _q, pending)))
         equity[-1] = cash
 
-    return trades, equity
+    return trades, equity, continuation_state
 
 
 def _simulate_same_side(df, events_by_bar, n, C):
@@ -964,6 +995,222 @@ def _simulate_alternate(df, events_by_bar, n, C):
 
 
 # =========================================================================
+# CONTINUATION MONITOR — closed-bar WT candidates for the separate LTP ledger
+# =========================================================================
+
+def _continuation_pending_book(df, params, buffer_pts, max_wait, pending_rule, comp=None):
+    """Return every unbroken, unexpired cross using the detector's bar order.
+
+    Paper Trading has a two-direction display book. Continuation needs a list
+    instead: ``every`` genuinely keeps every cross, not merely the newest cross
+    in each direction. No Paper Trading state or code is used or changed here.
+    """
+    comp = comp or get_indicator("wt").compute(df, params)
+    cross = comp["cross"]
+    wt1, wt2 = comp["wt1"], comp["wt2"]
+    n = len(df)
+
+    def make(i, direction):
+        vc = df.iloc[i]
+        value = wt1.iloc[i] if direction == "buy" else wt2.iloc[i]
+        raw_level = float(vc["High"] if direction == "buy" else vc["Low"])
+        return {
+            "dir": direction,
+            "level": round(raw_level, 4),
+            "_raw_level": raw_level,
+            "valid_i": i,
+            "valid_t": str(df.index[i]),
+            "age": n - 1 - i,
+            "cross": "Bull Cross" if direction == "buy" else "Bear Cross",
+            "wt_val": None if pd.isna(value) else round(float(value), 2),
+            "perfect": ("Perfect" if ((direction == "buy" and vc["Open"] == vc["Low"]) or
+                                      (direction == "sell" and vc["Open"] == vc["High"])) else "Imperfect"),
+            "kind": "pending",
+        }
+
+    def hit(q, i):
+        level = q.get("_raw_level", q["level"])
+        return ((q["dir"] == "buy" and float(df.iloc[i]["High"]) > level + buffer_pts) or
+                (q["dir"] == "sell" and float(df.iloc[i]["Low"]) < level - buffer_pts))
+
+    def public(q):
+        return {k: v for k, v in q.items() if not k.startswith("_")}
+
+    if pending_rule in ("same_dir", "any_dir"):
+        active = {"buy": None, "sell": None}
+        for i in range(1, n):
+            for direction in ("buy", "sell"):
+                q = active[direction]
+                if q is not None and (hit(q, i) or i - q["valid_i"] >= max_wait):
+                    active[direction] = None
+            c = cross.iloc[i]
+            if c in ("Bull Cross", "Bear Cross"):
+                direction = "buy" if c == "Bull Cross" else "sell"
+                active[direction] = make(i, direction)
+                if pending_rule == "any_dir":
+                    active["sell" if direction == "buy" else "buy"] = None
+        return [public(q) for q in active.values() if q is not None]
+
+    active = []
+    for i in range(1, n):
+        active = [q for q in active if not hit(q, i) and i - q["valid_i"] < max_wait]
+        c = cross.iloc[i]
+        if c in ("Bull Cross", "Bear Cross"):
+            active.append(make(i, "buy" if c == "Bull Cross" else "sell"))
+    return [public(q) for q in active]
+
+
+def _continuation_bar_end(start, interval):
+    """Return the first timestamp after a bar, using its start-time convention."""
+    try:
+        start = pd.Timestamp(start)
+        if interval.endswith("m") and interval != "1mo":
+            return start + pd.Timedelta(minutes=float(interval[:-1]))
+        if interval.endswith("h"):
+            return start + pd.Timedelta(hours=float(interval[:-1]))
+        if interval.endswith("d"):
+            return start + pd.Timedelta(days=float(interval[:-1]))
+        if interval.endswith("wk"):
+            return start + pd.Timedelta(weeks=float(interval[:-2]))
+        if interval.endswith("mo"):
+            return start + pd.DateOffset(months=int(interval[:-2]))
+    except (TypeError, ValueError, OverflowError, AttributeError):
+        pass
+    return None
+
+
+def _continuation_quote_expiry(df, interval):
+    """First quote time that belongs to a later bar and therefore needs a scan."""
+    if df is None or df.empty:
+        return None
+    end = _continuation_bar_end(df.index[-1], interval)
+    return str(end) if end is not None else None
+
+
+def _continuation_closed_frame(df, interval, now=None):
+    """Split closed candles from the current forming candle by actual bar end.
+
+    Yahoo does not promise to return a row for the current forming bar. Always
+    dropping the last row therefore loses a genuinely closed candle whenever the
+    feed ends at (for example) 18:00 during an 18:01 scan. If no next row exists,
+    the next bar start is still returned for forming-bar volume and quote expiry.
+    Unknown intervals fail closed by dropping the latest row and disabling LTP
+    signal actions through a missing quote expiry.
+    """
+    if df is None or df.empty:
+        return df.copy(), None, None
+    start = pd.Timestamp(df.index[-1])
+    end = _continuation_bar_end(start, interval)
+    if end is None:
+        return df.iloc[:-1].copy(), start, None
+
+    current = pd.Timestamp.now(tz=start.tzinfo) if now is None else pd.Timestamp(now)
+    if start.tzinfo is None:
+        if current.tzinfo is not None:
+            current = current.tz_convert(IST).tz_localize(None)
+    elif current.tzinfo is None:
+        current = current.tz_localize(start.tzinfo)
+    else:
+        current = current.tz_convert(start.tzinfo)
+
+    latest_is_forming = end > current
+    closed = df.iloc[:-1].copy() if latest_is_forming else df.copy()
+    forming_start = start if latest_is_forming else end
+    quote_expiry = _continuation_bar_end(forming_start, interval)
+    return closed, forming_start, quote_expiry
+
+
+def _continuation_monitor(df, params, buffer_pts, wait_bars, wt_pending_rule,
+                          indicators, C, htf_df, volume_series, events, now=None):
+    if not indicators.get("wt") or indicators.get("ce") or indicators.get("st"):
+        return {"status": "unsupported", "signals": [],
+                "reason": "LTP simulated trading supports Simple strategy with WaveTrend as the only selected source."}
+    try:
+        closed, forming_start, quote_expiry = _continuation_closed_frame(
+            df, C.get("interval"), now=now)
+        if len(closed) < 40:
+            return {"status": "error", "signals": [], "reason": "Not enough closed bars for Continuation."}
+        wt_params = params.get("wt", {})
+        comp = get_indicator("wt").compute(closed, wt_params)
+        signals = _continuation_pending_book(
+            closed, wt_params, buffer_pts, wait_bars, wt_pending_rule, comp=comp)
+
+        # WT/HTF/RSI are valid-candle or already-known checks. Volume is the
+        # exception: its trigger-bar value changes during the forming bar and is
+        # checked from timestamped 1m quote data by the LTP ledger instead.
+        filter_cfg = dict(C)
+        filter_cfg["vol_filter_enabled"] = False
+        for q in signals:
+            event = {
+                "valid_i": q["valid_i"], "trigger_i": len(closed) - 1,
+                "direction": q["dir"], "trigger_level": q["level"],
+                "buffer": buffer_pts, "perfect": q["perfect"], "source": "wt",
+                "cross": q["cross"], "wt_val": q.get("wt_val"),
+            }
+            _apply_filters([event], closed, htf_df, filter_cfg, None)
+            q.update({
+                "signal_id": "wt|%s|%s" % (q["dir"], q["valid_t"]),
+                "filtered": bool(event["filtered"]),
+                "filter_reasons": list(event["filter_reasons"]),
+            })
+
+        cross = comp["cross"]
+        last_cross = next((i for i in range(len(closed) - 1, 0, -1)
+                           if cross.iloc[i] in ("Bull Cross", "Bear Cross")), None)
+        if last_cross is not None and all(q["valid_i"] != last_cross for q in signals):
+            # Only the newest cross is eligible for the optional market-now rule.
+            # Use the already filtered historical event, including its real
+            # trigger-bar volume, rather than recomputing a weaker version.
+            hits = [e for e in events if e.get("source") == "wt" and
+                    e.get("valid_i") == last_cross and e.get("trigger_i") < len(closed)]
+            if hits:
+                hit = max(hits, key=lambda e: e["trigger_i"])
+                signals.append({
+                    "dir": hit["direction"], "level": hit["trigger_level"],
+                    "valid_i": last_cross, "valid_t": str(closed.index[last_cross]),
+                    "kind": "historical_break", "trigger_t": str(closed.index[hit["trigger_i"]]),
+                    "cross": hit.get("cross"), "wt_val": hit.get("wt_val"),
+                    "perfect": hit.get("perfect"),
+                    "signal_id": "wt|%s|%s" % (hit["direction"], closed.index[last_cross]),
+                    "filtered": bool(hit.get("filtered")),
+                    "filter_reasons": list(hit.get("filter_reasons") or []),
+                })
+
+        monitor = {
+            "status": "ok", "signals": signals,
+            "last_closed_t": str(closed.index[-1]),
+            "forming_bar_t": str(forming_start) if forming_start is not None else None,
+            "quote_expires_at": str(quote_expiry) if quote_expiry is not None else None,
+            "buffer": buffer_pts, "rule": wt_pending_rule,
+        }
+        if C.get("vol_filter_enabled"):
+            lookback = int(C.get("vol_lookback", 20))
+            closed_volume = volume_series.reindex(closed.index) if volume_series is not None else []
+            seed = list(closed_volume[-max(0, lookback - 1):]) if lookback > 1 else []
+            values, complete = [], len(seed) >= max(0, lookback - 1)
+            for value in seed:
+                try:
+                    number = float(value)
+                    if not math.isfinite(number):
+                        complete = False
+                        values.append(None)
+                    else:
+                        values.append(number)
+                except (TypeError, ValueError):
+                    complete = False
+                    values.append(None)
+            monitor["volume_filter"] = {
+                "lookback": lookback, "mult": float(C.get("vol_mult", 1.5)),
+                "seed": values, "seed_complete": complete,
+            }
+        return monitor
+    except Exception as exc:
+        print("⚠️ Continuation pending monitor failed:", exc)
+        return {"status": "error", "signals": [],
+                "reason": "Could not calculate pending WT signals; see terminal."}
+
+
+# =========================================================================
 # MAIN
 # =========================================================================
 
@@ -1086,6 +1333,7 @@ def run(symbol, interval="1h", period="6mo", df_override=None,
             print(f"⚠️ HTF data unavailable — filter disabled for {symbol}")
 
     C = {
+        "interval": interval,
         "capital": capital, "position_pct": position_pct,
         "position_amount": position_amount, "fixed_qty": fixed_qty,
         "sizing_mode": sizing_mode,
@@ -1140,14 +1388,14 @@ def run(symbol, interval="1h", period="6mo", df_override=None,
                             "filter_reasons": e.get("filter_reasons", [])}
                            for e in events]}
 
+    continuation_state = None
     if strategy_mode == "same_side":
         trades, equity = _simulate_same_side(df, tradable_by_bar, n, C)
     elif strategy_mode == "alternate":
         trades, equity = _simulate_alternate(df, tradable_by_bar, n, C)
     else:
-        trades, equity = _simulate_simple(df, tradable_by_bar, n, C,
-                                          res_series=res_series,
-                                          sup_series=sup_series)
+        trades, equity, continuation_state = _simulate_simple(
+            df, tradable_by_bar, n, C, res_series=res_series, sup_series=sup_series)
 
     final_eq = equity[-1]
     total_ret = (final_eq / capital - 1) * 100
@@ -1206,39 +1454,15 @@ def run(symbol, interval="1h", period="6mo", df_override=None,
 
     monitor = None
     if include_in_process:
-        # Exclude the newest bar conservatively: it may still be forming.
-        # Use the same pending-book rules as Paper Trading, without changing
-        # or executing its runtime, positions or health contract.
-        if not indicators.get("wt") or indicators.get("ce") or indicators.get("st"):
-            monitor = {"status": "unsupported", "reason": "In Process currently supports WaveTrend as the only selected source.", "signals": []}
-        else:
-            try:
-                from paper_engine import _pending_book
-                closed = df.iloc[:-1].copy()
-                comp = get_indicator("wt").compute(closed, params.get("wt", {}))
-                cfg = {"buffer_pts": buffer_pts, "wait_bars": wait_bars, "wt_pending_rule": wt_pending_rule}
-                book = _pending_book(closed, cfg, comp=comp)
-                signals = [dict(q, kind="pending") for q in book.values() if q]
-                # Only the newest WT cross can be the already-triggered candidate.
-                cross = comp["cross"]
-                last_cross = next((i for i in range(len(closed)-1, 0, -1) if cross.iloc[i] in ("Bull Cross", "Bear Cross")), None)
-                if last_cross is not None and all(q["valid_i"] != last_cross for q in signals):
-                    closed_events = detect_wt_events(closed, params.get("wt", {}), buffer_pts, max_wait=wait_bars, pending_rule=wt_pending_rule)
-                    hit = next((e for e in closed_events if e["valid_i"] == last_cross), None)
-                    if hit:
-                        signals.append({"dir": hit["direction"], "level": hit["trigger_level"], "valid_i": last_cross,
-                                        "valid_t": str(closed.index[last_cross]), "kind": "historical_break",
-                                        "trigger_t": str(closed.index[hit["trigger_i"]])})
-                monitor = {"status": "ok", "signals": signals, "last_closed_t": str(closed.index[-1]),
-                           "buffer": buffer_pts, "rule": wt_pending_rule}
-            except Exception as exc:
-                print("⚠️ Continuation pending monitor failed:", exc)
-                monitor = {"status": "error", "reason": "Could not calculate pending WT signals; see terminal.", "signals": []}
+        monitor = _continuation_monitor(
+            df, params, buffer_pts, wait_bars, wt_pending_rule,
+            indicators, C, htf_df, volume_series, events)
 
     return {
         "ok": True, "symbol": symbol, "interval": interval, "period": period,
         "signal_buffer_pts": buffer_pts,
         **({"in_process": monitor} if include_in_process else {}),
+        **({"continuation_state": continuation_state} if include_in_process and strategy_mode == "simple" else {}),
         "bars": n, "from": str(df.index[0]), "to": str(df.index[-1]),
         "candles": candles_out, "events": events_out,
         "trades": trades, "equity": [round(e, 2) for e in equity],

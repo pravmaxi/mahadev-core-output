@@ -1,0 +1,38 @@
+[
+  {
+    "symbol": "BANKBEES",
+    "tf": "1h",
+    "side": "BUY",
+    "qty": 76192,
+    "entry": 656.23,
+    "entry_time": "\u2014",
+    "exit": 660.5,
+    "pnl": 325339.84,
+    "reason": "Opposite Signal (Market)",
+    "time": "2026-12-02 21:57:47"
+  },
+  {
+    "symbol": "AARTIIND",
+    "tf": "1h",
+    "side": "BUY",
+    "qty": 56078,
+    "entry": 445.8,
+    "entry_time": "2026-12-02 21:57:48",
+    "exit": 445.8,
+    "pnl": 0.0,
+    "reason": "Opposite Signal (Market)",
+    "time": "2026-12-02 21:57:48"
+  },
+  {
+    "symbol": "BANKBEES",
+    "tf": "1h",
+    "side": "SELL",
+    "qty": 37850,
+    "entry": 660.5,
+    "entry_time": "2026-12-02 22:00:54",
+    "exit": 660.5,
+    "pnl": 0.0,
+    "reason": "Opposite Signal (Market)",
+    "time": "2026-12-02 22:00:54"
+  }
+]
