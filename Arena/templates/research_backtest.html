@@ -4,8 +4,10 @@
 {% block content %}
 <div id="backtestPageMode" data-continuation="{{ '1' if continuation else '0' }}" hidden></div>
 {% if continuation %}
-<h1>Backtest Continuation</h1>
-<p class="sub">Recalculates the backtest from the selected historical period. Simulation only — no orders or paper trades. History may change when data or the rolling period changes; results are not a persistent live ledger.</p>
+<div class="infoTitleLine">
+  <h1>Backtest Continuation</h1>
+  <details class="infoHelp"><summary class="infoIcon" aria-label="About Continuation">i</summary><div class="infoHelpBody">Simple + WaveTrend uses a persistent simulated Continuation ledger. Full scans refresh closed-bar history and signals; every valid LTP crossing can enter, exit or flip immediately in the Trades block. Simulation only — no real orders and no changes to Paper Trading.</div></details>
+</div>
 <div style="padding:10px;margin-bottom:12px;border:1px solid var(--border);border-radius:8px">
   <strong id="continuationState" role="status" style="display:inline-block;padding:4px 9px;border:1px solid var(--border);border-radius:6px;margin-right:8px">STOPPED</strong>
   <label><input type="checkbox" id="continuationAuto"> Enable continuous recalculation</label>
@@ -13,14 +15,16 @@
   <label style="margin-right:8px"><input type="checkbox" id="continuationSound"> Sound on changes</label>
   <button type="button" id="continuationUnlockSound" class="pillBtn" hidden>Enable sound in browser</button>
   <span id="continuationSoundStatus" style="color:var(--muted);font-size:11px"></span>
-  <label>Full scan interval <select id="continuationInterval" class="inp"><option value="60">1 min</option><option value="240" selected>4 min</option><option value="300">5 min</option><option value="900">15 min</option></select></label>
+  <label>Full scan interval <select id="continuationInterval" class="inp"><option value="15">15 sec</option><option value="30">30 sec</option><option value="60">1 min</option><option value="240" selected>4 min</option><option value="300">5 min</option><option value="900">15 min</option></select></label>
   <label style="margin-left:8px"><input type="checkbox" id="continuationLtpPoll"> LTP poll</label>
-  <label>every <select id="continuationLtpInterval" class="inp"><option value="15" selected>15 sec</option><option value="30">30 sec</option><option value="60">60 sec</option><option value="120">2 min</option></select></label>
+  <label>every <select id="continuationLtpInterval" class="inp"><option value="5">5 sec</option><option value="10">10 sec</option><option value="15" selected>15 sec</option><option value="30">30 sec</option><option value="60">60 sec</option><option value="120">2 min</option></select></label>
   <button type="button" id="continuationFetchLtp" class="pillBtn" style="padding:2px 7px;font-size:11px" title="Fetch a fresh Yahoo quote for the current symbol">↻ Fetch LTP</button>
-  <span id="continuationStatus">Off. Press Scan now or enable continuous recalculation.</span>
+  <span id="continuationStatus">Off. Press Scan now, enable continuous recalculation, or enable LTP polling.</span>
   <div id="continuationLtpState" style="margin-top:5px;color:var(--muted)">LTP poll off.</div>
-  <div style="margin-top:6px"><b>Last successful scan (device time):</b> <span id="continuationLastScan">—</span> · <b>Quote:</b> <span id="continuationQuoteStatus">Not checked yet</span></div>
-  <div>Automatic LTP polling runs only while continuous recalculation is on and the full scan is idle. Polls update the displayed quote only, not simulated trades or P&amp;L. Refresh runs in this browser tab only; background tabs may be delayed. Last candle may be incomplete or delayed. LTP is a Yahoo estimate; its time is unknown and it may be delayed or a prior close. Open P&amp;L is a hypothetical close estimate including assumed exit costs, not a live fill. Disabling stops future refreshes; an in-flight request may finish.</div>
+  <div id="continuationPollingNotice" style="margin-top:5px;color:var(--muted)">Full scans pause LTP polls. Yahoo/network delay and rate limits apply; returning to this tab triggers an enabled poll.</div>
+  <div style="margin-top:6px"><b>Last successful scan (device time):</b> <span id="continuationLastScan">—</span> · <b>Quote:</b> <span id="continuationQuoteStatus">Not checked yet</span>
+    <details class="infoHelp"><summary class="infoIcon" aria-label="About scanning and LTP polling">i</summary><div class="infoHelpBody"><p>After a successful Simple + WaveTrend scan, LTP polling is independent of continuous recalculation and runs whenever its checkbox is on and the full scan is idle. Turn continuous recalculation off to stop timer-driven scans; LTP-only mode still requests a required closed-bar refresh when a quote reaches a newer strategy bar, because new WT crosses require new candles; existing signal levels remain actionable while that refresh runs. Fresh valid quotes, including the scan's own quote, are processing ticks. Stale, unknown-time, unavailable and out-of-order quotes do not change the ledger; exact duplicates do not repeat fills. Stop aborts both browser workflows and invalidates in-flight server commits. Polling runs in this browser tab only; background tabs may be delayed. Open P&amp;L remains an estimate, not a live fill.</p><p>LTP polling now offers 5 and 10 seconds; full scans offer 15 and 30 seconds. A committed Trades change is sent to JSON and then Paper Preview in that same LTP processing cycle. For lower simulation delay, start with 5-second LTP polling and continuous recalculation off; use short full-scan intervals cautiously because each scan pauses LTP polling. Faster requests cannot force Yahoo to provide a newer quote or guarantee equal Trades/Paper fills.</p></div></details>
+  </div>
 </div>
 {% else %}<h1>Backtest</h1>
 <p class="sub">Valid-candle → trigger-breakout backtest. Same logic as the scanner.</p>{% endif %}
@@ -275,7 +279,7 @@
     </div>
 
     <div id="recoveryBlock">
-      <div class="setHead" style="margin-top:14px">Recovery cycle (overlay)</div>
+      <div class="setHead" style="margin-top:14px">Recovery cycle (overlay)<details class="infoHelp"><summary class="infoIcon" aria-label="About recovery cycle">i</summary><div class="infoHelpBody">Next trade's target becomes the pending loss + buffer (in ₹), ignoring the normal profit target. Cleared once the cycle recovers. <b>Last</b> = only the most recent loss. <b>Cumulative</b> = all losses since the last recovery win.</div></details></div>
       <div class="numRow">
         <span>Mode</span>
         <select id="cfg_rec_mode" class="inp" style="width:150px">
@@ -294,12 +298,6 @@
           <input type="number" id="cfg_rec_premium" value="40" step="5"></div>
         <div class="numRow"><span>Trail step ₹</span>
           <input type="number" id="cfg_rec_step" value="5" step="1"></div>
-      </div>
-      <div style="color:var(--muted);font-size:10.5px;margin-top:6px">
-        Next trade's target becomes the pending loss + buffer (in ₹),
-        ignoring the normal profit target. Cleared once the cycle recovers.
-        <b>Last</b> = only the most recent loss. <b>Cumulative</b> = all
-        losses since the last recovery win.
       </div>
     </div>
 
@@ -370,7 +368,7 @@
       <div class="numRow"><span>n1</span><input type="number" id="cfg_wt_n1" value="15" step="1"></div>
       <div class="numRow"><span>n2</span><input type="number" id="cfg_wt_n2" value="27" step="1"></div>
 
-      <div class="setHead" style="margin-top:14px">Pending candle rule</div>
+      <div class="setHead" style="margin-top:14px">Pending candle rule<details class="infoHelp"><summary class="infoIcon" aria-label="About pending candle rules">i</summary><div class="infoHelpBody"><b>Every:</b> All crosses stay alive.<br><b>Same-Direction:</b> New buy kills old buy. New sell kills old sell.<br><b>Any-Direction:</b> New buy kills old buy AND old sell.</div></details></div>
       <div class="numRow">
         <span>WT Rule</span>
         <select id="cfg_wt_pending_rule" class="inp" style="width:160px">
@@ -378,11 +376,6 @@
           <option value="same_dir">Newest Same-Direction</option>
           <option value="any_dir">Newest Any-Direction</option>
         </select>
-      </div>
-      <div style="color:var(--muted);font-size:10.5px;margin-bottom:6px">
-        <b>Every:</b> All crosses stay alive.<br>
-        <b>Same-Direction:</b> New buy kills old buy. New sell kills old sell.<br>
-        <b>Any-Direction:</b> New buy kills old buy AND old sell.
       </div>
 
       <div class="setHead" style="margin-top:14px">Confirmation filters</div>
@@ -465,8 +458,15 @@
 
     {% if continuation %}
     <section style="background:var(--panel);border:1px solid var(--border);border-radius:8px;padding:10px;margin-bottom:12px" aria-label="In Process">
-      <b>In Process · WaveTrend monitoring only</b>
-      <label style="margin-left:12px"><input type="checkbox" id="monitorAlreadyTriggered"> Check already-triggered distance</label>
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+        <b>In Process · WaveTrend simulated LTP trading</b>
+        <button type="button" id="continuationCommonReset" class="pillBtn" title="Permanently clear the applied symbol's saved Continuation ledger and empty Trades, All signals and In Process">↺ Common reset · clear current symbol</button>
+        <details class="infoHelp"><summary class="infoIcon" aria-label="About In Process and Common reset">i</summary><div class="infoHelpBody">
+          <p>Common reset <b>empties Trades + All signals + In Process</b>, deletes only this symbol's saved Continuation ledger, and holds automatic scans/LTP polling until Scan now while retaining enabled preferences. Other symbols, Paper Positions/Orders, the pending JSON queue and Paper Trading are unchanged. Rows are newest first; Newest Same-Direction intentionally keeps an older opposite-direction pending signal.</p>
+          <div id="inProcessNote">Simple + WaveTrend only: a fresh timestamped LTP crossing applies configured sizing, costs, filters, stops, targets and opposite-exit/flip rules to the persistent simulated ledger. Stale or uncertain quotes fail closed. No real orders are placed.</div>
+        </div></details>
+      </div>
+      <label style="margin-left:12px" title="Within Max difference, the latest historical break may enter or opposite-exit/flip at current LTP; fills are not backdated"><input type="checkbox" id="monitorAlreadyTriggered"> Check already-triggered distance</label>
       <label>Max difference % <input id="monitorMaxDiff" type="number" min="0" step="0.1" value="1" style="width:65px" class="inp"></label>
       <label style="margin-left:12px"><input type="checkbox" id="monitorLiveTrade"> Live trade</label>
       <div id="inProcessGsheetRow" style="display:none;margin-top:8px;padding-top:8px;border-top:1px solid var(--border)">
@@ -475,7 +475,10 @@
         <label style="margin-left:12px"><input type="checkbox" id="ordersFromTradesJson"> Orders from Trades block · JSON preview</label>
         <label style="margin-left:12px"><input type="checkbox" id="continuationPaperPreview"> Paper trade · preview</label>
         <label style="margin-left:12px"><input type="checkbox" disabled> Real trade · not available</label>
-        <div class="mut" style="margin:4px 0">Preview only. Trades are simulated, not broker orders. Changes are detected on full scans, not instantly; the first scan after enabling Trades establishes a baseline. Open and close between scans can be missed. Quantity and prices may be incomplete.</div>
+        <details class="infoHelp"><summary class="infoIcon" aria-label="About JSON and GSheet previews">i</summary><div class="infoHelpBody">
+          <p>Preview only. Trades are simulated, not broker orders. The first scan after enabling Trades establishes a baseline. Committed persistent Trades changes are sent to JSON on successful LTP polls without waiting for the next scan; Process-block candidates remain full-scan-driven. Keep this browser tab polling; stale or unavailable quotes do not fill.</p>
+          <p>Auto-writes the rows below to the selected tab after each full scan (LTP polls do not rewrite). The tab is cleared and rewritten with the latest scan, like Batch write. Dry-run only — no broker orders.</p>
+        </div></details>
         <span id="inProcessSheetPick" style="display:none;margin-left:12px">
           <label>Book
             <select id="ip_sheet_book" class="inp">
@@ -495,61 +498,72 @@
           <button type="button" id="ip_sheetWriteBtn" class="pillBtn primary">⬇ Write now</button>
           <span id="ip_sheetMsg" style="color:var(--muted);font-size:11px"></span>
         </span>
-        <div style="color:var(--muted);font-size:10.5px;margin-top:4px">Auto-writes the rows below to the selected tab after each full scan (LTP polls do not rewrite). The tab is cleared and rewritten with the latest scan, like Batch write. Dry-run only — no broker orders.</div>
       </div>
-      <p id="inProcessNote" style="color:var(--muted);margin:5px 0">Monitoring only: no orders are placed. Signals use closed bars; the newest bar is excluded. An LTP crossing alone does not create a trade. Prices may be delayed; position and filter rules are not fully checked. Breakout triggers need stop-triggered orders, not ordinary limit orders.</p>
       <div id="inProcessJsonStatus" style="margin:5px 0;color:var(--muted)">JSON snapshot: waiting for a fresh scan; any existing file may be stale.</div>
       <div id="inProcessPosition" style="margin:5px 0">Position: waiting for a scan.</div>
       <div id="inProcessStatus">Run a scan to view pending signals.</div>
       <div class="tblwrap"><table class="tlog"><thead><tr><th>Symbol</th><th>Signal</th><th>Level</th><th>Valid candle</th><th>LTP</th><th>Potential order · not placed</th><th>Status</th></tr></thead><tbody id="inProcessBody"></tbody></table></div>
     </section>
-    <section style="background:var(--panel);border:1px solid var(--border);border-radius:8px;padding:10px;margin-bottom:12px" aria-label="Order Actions preview">
-      <details id="orderActionsDisclosure"><summary style="cursor:pointer;font-weight:600">Order Actions · preview only · show / hide</summary>
-      <p class="mut">Messages show browser detection time; signal and trade times are shown in the message. Each event is shown once per browser session and settings. No broker connection or orders. Suggestions are incomplete: quantity, product, limit price, filters and broker positions must be checked. Breakouts use stop-triggered orders, not ordinary limit orders. Never use these messages for automatic execution.</p>
-      <div id="orderActionStatus" aria-live="polite">Waiting for a new successful scan. History is temporary and resets on reload or settings change.</div>
-      <div id="orderActionHistory" aria-live="polite"></div>
-      </details>
-    </section>
-    <section style="background:var(--panel);border:1px solid var(--border);border-radius:8px;padding:10px;margin-bottom:12px" aria-label="Recent changes">
-      <details><summary><b>Recent changes · diagnostic details</b> <span class="mut">· may repeat the same events and include historical revisions · simulation only</span></summary>
-      <div id="continuationChanges" aria-live="polite" style="margin-top:6px;color:var(--muted)">Waiting for the first successful scan to establish a baseline.</div>
-      </details>
-    </section>
     {% endif %}
-    <!-- Trades + Events moved ABOVE charts -->
-    {% if continuation %}<p class="sub">Open P&amp;L uses the strategy candle close, not the Yahoo LTP; with Heikin Ashi it can be synthetic. Equity chart still uses the backtest’s hypothetical end-of-data close. Completed-trade WT analysis excludes open cycles.</p>{% endif %}
+    <!-- Primary Continuation workflow: Trades, All signals, Paper Preview, JSON viewers. -->
     {% if continuation %}
     <details id="continuationTradesDisclosure" style="margin-top:12px;background:var(--panel);border:1px solid var(--border);border-radius:8px;padding:10px">
       <summary style="cursor:pointer;font-weight:600">Trades · show / hide</summary>
+      <details class="infoHelp" style="margin-top:8px"><summary class="infoIcon" aria-label="About Trades, open P&L and analytics">i</summary><div class="infoHelpBody">Open P&amp;L uses the last accepted fresh LTP after a poll, otherwise the strategy candle close; with Heikin Ashi that fallback can be synthetic. Equity chart still shows the recalculated backtest, not the persistent ledger. Completed-trade WT analysis excludes open positions. Valid LTP crossings update the persistent Trades view immediately.</div></details>
       <div id="tradesWrap" style="margin-top:8px"></div>
     </details>
     <details id="continuationSignalsDisclosure" style="margin-top:12px;background:var(--panel);border:1px solid var(--border);border-radius:8px;padding:10px">
       <summary style="cursor:pointer;font-weight:600">All signals · show / hide</summary>
       <div id="eventsWrap" style="margin-top:8px"></div>
     </details>
-    <section style="background:var(--panel);border:1px solid var(--border);border-radius:8px;padding:10px;margin-top:12px" aria-label="Paper preview positions">
-      <b>Paper Positions · JSON preview only</b>
-      <p class="mut">Independent from the Trades block. Consumes only new simulated Trades messages, using the current Yahoo quote as a hypothetical fill; quote age is unknown. Browser tab must stay open. LTP does not create trades yet. Existing messages are ignored when starting.</p>
-      <div id="paperPreviewStatus" role="status">Loading paper preview…</div>
-      <div id="paperPreviewPosition">No open paper position.</div>
-      <details><summary>Closed paper positions · show / hide</summary><div id="paperPreviewClosed">No closed paper positions.</div></details>
+    <details id="continuationPaperPreviewDisclosure" open style="background:var(--panel);border:1px solid var(--border);border-radius:8px;padding:10px;margin-top:12px" aria-label="Paper preview positions">
+      <summary style="cursor:pointer;font-weight:600">Paper Positions / Paper Orders · show / hide</summary>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-top:8px">
+        <div><b>JSON preview only</b>
+        <details class="infoHelp"><summary class="infoIcon" aria-label="About JSON Paper Preview">i</summary><div class="infoHelpBody">Independent JSON-to-paper simulation, not the Paper Trading tab and not the persistent Continuation ledger. Entry and exit fills use the LTP supplied for the processing tick, never the JSON's historical simulated price. The first adopted Backtest baseline exit is marked <b>valid: false / invalid</b> and is only audited as SKIPPED—no position is read or changed and no Paper Order or zero-P&amp;L close is created. Genuine LTP-derived messages are <b>valid: true / valid</b> and process normally. LTP-ledger trades are not copied here. No broker orders are placed. Reset stops this preview and clears its positions, orders, processed history, audits and P&amp;L; the yet-to-process queue is not cleared.</div></details></div>
+        <button type="button" id="paperPreviewReset" class="pillBtn">Reset paper preview</button>
+      </div>
+      <div style="margin:7px 0;padding:7px;border:1px solid var(--border);border-radius:6px">
+        <b>When starting:</b>
+        <label style="margin-left:10px"><input type="radio" id="paperPreviewStartModeNew" name="paperPreviewStartMode" value="new_only" checked> Only new signals</label>
+        <label style="margin-left:10px"><input type="radio" id="paperPreviewStartModeExisting" name="paperPreviewStartMode" value="process_existing"> Process existing signals</label>
+        <details class="infoHelp"><summary class="infoIcon" aria-label="About Paper Preview start modes">i</summary><div id="paperPreviewStartModeHelp" class="infoHelpBody">On start: existing same-symbol messages are ignored and stay pending. Other symbols always remain pending.</div></details>
+        <span id="paperPreviewStartModeStatus" role="status" style="margin-left:8px;color:var(--muted)"></span>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin:8px 0">
+        <span class="pillBtn">Open positions: <b id="paperPreviewOpenCount">0</b></span>
+        <span class="pillBtn">Unrealized P&amp;L: <b id="paperPreviewUnrealized">0.00</b></span>
+        <span class="pillBtn">Realized P&amp;L: <b id="paperPreviewRealized">0.00</b></span>
+        <span class="pillBtn">Filled orders: <b id="paperPreviewFilledCount">0</b></span>
+        <span class="pillBtn">Open orders: <b id="paperPreviewOpenOrders">0</b></span>
+      </div>
+      <div id="paperPreviewStatus" role="status" style="margin:6px 0">Loading paper preview…</div>
+      <div id="continuationTimingSummary" role="status" style="margin:6px 0;color:var(--muted)">Latest LTP timing: waiting for a poll.</div>
+      <details id="continuationTimingDisclosure" open style="margin:6px 0 10px">
+        <summary style="cursor:pointer;font-weight:600">Quote → ledger → JSON → Paper timing · show / hide</summary>
+        <details class="infoHelp"><summary class="infoIcon" aria-label="About timing delay diagnostics">i</summary><div class="infoHelpBody">Times come from Yahoo or the server and include milliseconds. Delay is measured from the preceding completed stage. Paper processed means a message was consumed, including a rejection or skip; Paper fill appears only for an actual simulated fill. No fill in a poll displays no messages this tick or the relevant disabled/error state. Total starts at the server quote response, so it excludes Yahoo's source-quote age, which is shown separately.</div></details>
+        <div class="tblwrap" style="margin-top:7px;max-height:260px"><table class="tlog"><thead><tr><th>Stage</th><th>Time (device)</th><th>Delay from previous</th></tr></thead><tbody id="continuationTimingBody"><tr><td colspan="3">Waiting for an LTP poll.</td></tr></tbody></table></div>
+      </details>
+      <div class="chartCap">Paper positions</div>
+      <div class="tblwrap"><table class="tlog"><thead><tr><th>Symbol</th><th>Side</th><th>Qty</th><th>Avg entry</th><th>Entry time (IST)</th><th>LTP</th><th>P&amp;L ₹</th><th>P&amp;L %</th></tr></thead><tbody id="paperPreviewPositionsBody"><tr><td colspan="8">No open paper positions.</td></tr></tbody></table></div>
+      <div class="chartCap" style="margin-top:10px">Paper orders</div>
+      <div class="tblwrap"><table class="tlog"><thead><tr><th>Time (IST)</th><th>Symbol</th><th>Side</th><th>Type</th><th>Qty</th><th>Fill price</th><th>LTP</th><th>Status</th><th>Result</th></tr></thead><tbody id="paperPreviewOrdersBody"><tr><td colspan="9">No paper orders yet.</td></tr></tbody></table></div>
+      <details style="margin-top:8px"><summary>Closed paper positions · show / hide</summary><div id="paperPreviewClosed">No closed paper positions.</div></details>
       <details><summary>Paper message audit · show / hide</summary><div id="paperPreviewAudit">No processed messages.</div></details>
-    </section>
+    </details>
     {% else %}
     <div id="tradesWrap"></div>
     <div id="eventsWrap" style="margin-top:20px"></div>
     {% endif %}
-    <div id="wtAnalyticsWrap" style="margin-top:20px"></div> <!-- ✅ NEW WT PANEL -->
     {% if continuation %}
-    <section id="snapshotViewerSection" aria-label="In Process JSON viewer" style="background:var(--panel);border:1px solid var(--border);border-radius:8px;padding:10px;margin-top:12px">
-      <b>JSON viewers</b>
-      <p class="mut">Select one or both files. These are not broker instructions. The first is a persistent simulation preview, not an executable broker queue; the second remains an empty placeholder until a broker integration is designed.</p>
+    <details id="snapshotViewerSection" aria-label="In Process JSON viewer" style="background:var(--panel);border:1px solid var(--border);border-radius:8px;padding:10px;margin-top:12px">
+      <summary style="cursor:pointer;font-weight:600">JSON viewers · show / hide</summary>
+      <div style="margin-top:8px"><details class="infoHelp"><summary class="infoIcon" aria-label="About JSON viewers">i</summary><div class="infoHelpBody">Select one or both files. These are paper simulation records, not broker instructions. Consumed same-symbol messages move from yet-to-process to processed; other symbols and explicitly ignored start-up backlog remain pending.</div></details></div>
       <label><input type="checkbox" id="showPendingJson" checked> Order yet to process · simulation preview</label>
-      <label style="margin-left:12px"><input type="checkbox" id="showProcessedJson" checked> Processed order list · placeholder</label>
+      <label style="margin-left:12px"><input type="checkbox" id="showProcessedJson" checked> Processed JSON paper signals</label>
       <button type="button" id="snapshotRefresh" class="pillBtn">Load / refresh selected</button>
       <div id="pendingJsonPanel" style="margin-top:10px">
-        <b>Order yet to process · simulation preview messages</b>
-        <p class="mut">Unique preview messages are retained across scans until reset. Neither source sends broker orders. Trades changes are detected on full scans in Simple mode only; the first scan establishes a baseline. LTP-only polls do not save messages. Messages can become stale; quantity or limit price may be null.</p>
+        <div><b>Order yet to process · simulation preview messages</b><details class="infoHelp"><summary class="infoIcon" aria-label="About pending preview messages">i</summary><div class="infoHelpBody">Unique preview messages are retained across scans until consumed by the enabled JSON paper preview or reset. Neither source sends broker orders. Trades changes are detected on full scans and committed persistent-LTP poll changes in Simple mode only; the first scan establishes a baseline. Process-block candidates remain full-scan-only. Messages can become stale; quantity or limit price may be null.</div></details></div>
         <button type="button" id="snapshotReset" class="pillBtn">Reset preview messages</button>
         <div id="snapshotViewerStatus" role="status" style="margin:6px 0">Loading snapshot…</div>
         <pre id="snapshotViewerContent" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:400px;overflow:auto;margin:0">No snapshot loaded.</pre>
@@ -559,6 +573,30 @@
         <div id="processedJsonStatus" role="status" style="margin:6px 0">Not loaded.</div>
         <pre id="processedJsonContent" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:400px;overflow:auto;margin:0">Not loaded.</pre>
       </div>
+    </details>
+    {% endif %}
+    <div id="wtAnalyticsWrap" style="margin-top:20px"></div> <!-- ✅ NEW WT PANEL -->
+    {% if continuation %}
+    <section style="background:var(--panel);border:1px solid var(--border);border-radius:8px;padding:10px;margin-top:12px;margin-bottom:12px" aria-label="Continuation ledger health">
+      <details id="continuationLedgerDisclosure" open>
+        <summary style="cursor:pointer;font-weight:600">Persistent simulation ledger · show / hide <span id="continuationLedgerSummary" class="mut"></span></summary>
+        <div style="margin-top:8px"><button type="button" id="continuationResync" class="pillBtn">Resync from Backtest · repopulates blocks</button>
+          <details class="infoHelp"><summary class="infoIcon" aria-label="About ledger and Backtest resync">i</summary><div class="infoHelpBody">Every valid LTP tick checks the latest available signal levels and applies crossed entries/exits/flips immediately. Closed-bar refreshes add new signals without blocking existing levels. <b>Common reset</b> in In Process empties the current symbol. This separate Backtest resync intentionally repopulates it with hypothetical Backtest fills, not missed LTP fills.</div></details>
+        </div>
+        <div id="continuationLedgerStatus" role="status" style="margin-top:8px;color:var(--muted)">Run a full scan to initialize or restore the ledger.</div>
+      </details>
+    </section>
+    <section style="background:var(--panel);border:1px solid var(--border);border-radius:8px;padding:10px;margin-bottom:12px" aria-label="Order Actions preview">
+      <details id="orderActionsDisclosure"><summary style="cursor:pointer;font-weight:600">Order Actions · preview only · show / hide</summary>
+      <details class="infoHelp"><summary class="infoIcon" aria-label="About Order Actions preview">i</summary><div class="infoHelpBody">Messages show browser detection time; signal and trade times are shown in the message. Each event is shown once per browser session and settings. No broker connection or orders. Suggestions are incomplete: quantity, product, limit price, filters and broker positions must be checked. Breakouts use stop-triggered orders, not ordinary limit orders. Never use these messages for automatic execution.</div></details>
+      <div id="orderActionStatus" aria-live="polite">Waiting for a new successful scan. History is temporary and resets on reload or settings change.</div>
+      <div id="orderActionHistory" aria-live="polite"></div>
+      </details>
+    </section>
+    <section style="background:var(--panel);border:1px solid var(--border);border-radius:8px;padding:10px;margin-bottom:12px" aria-label="Recent changes">
+      <details><summary><b>Recent changes · diagnostic details</b> <span class="mut">· may repeat the same events and include historical revisions · simulation only</span></summary>
+      <div id="continuationChanges" aria-live="polite" style="margin-top:6px;color:var(--muted)">Waiting for the first successful scan to establish a baseline.</div>
+      </details>
     </section>
     {% endif %}
 
@@ -673,6 +711,10 @@
            letter-spacing:.05em}
   .card .v{font-size:16px;font-weight:600;margin-top:3px;
            font-variant-numeric:tabular-nums}
+  .pnlOriginBasis{color:var(--muted);font-size:10px;margin-top:3px}
+  .card .v.pnlOriginRow{display:flex;justify-content:space-between;gap:10px;
+                        font-size:13px;line-height:1.35}
+  .pnlOriginRow .pnlOriginLabel{color:var(--muted);font-size:11px;font-weight:500}
   .buy{color:var(--good)} .sell{color:var(--bad)} .mut{color:var(--muted)}
 
   .tblwrap{border:1px solid var(--border);border-radius:8px;
@@ -712,6 +754,17 @@
 {% endblock %}
 
 {% block scripts %}
+<style>
+.infoHelp{position:relative;display:inline-block;vertical-align:middle;margin-left:6px;font-weight:400}
+.infoHelp>summary.infoIcon{list-style:none;display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border:1px solid var(--border);border-radius:50%;color:var(--muted);background:transparent;font:600 11px/1 system-ui;cursor:pointer;user-select:none}
+.infoHelp>summary.infoIcon::-webkit-details-marker{display:none}
+.infoHelp>summary.infoIcon::marker{content:""}
+.infoHelp>summary.infoIcon:hover,.infoHelp[open]>summary.infoIcon{color:var(--accent);border-color:var(--accent)}
+.infoHelpBody{position:fixed;z-index:1000;width:min(430px,calc(100vw - 24px));max-height:min(340px,calc(100vh - 24px));overflow:auto;padding:11px 13px;border:1px solid var(--border);border-radius:8px;background:var(--panel);color:var(--fg);box-shadow:0 10px 34px rgba(0,0,0,.45);font-size:11px;line-height:1.5;font-weight:400;white-space:normal}
+.infoHelpBody p{margin:0 0 8px}.infoHelpBody p:last-child{margin-bottom:0}
+.infoTitleLine{display:flex;align-items:center;gap:6px;flex-wrap:wrap}.infoTitleLine h1{margin:0}
+.setHead .infoHelp{margin-left:5px}
+</style>
 {% if continuation %}
 <style>
 .continuation-layout {grid-template-columns:280px minmax(0,1fr) !important;}
@@ -723,14 +776,82 @@
 <script>
 const $ = id => document.getElementById(id);
 
+/* Compact, accessible help popovers: explanatory copy never fills the page. */
+function positionInfoPopover(details){
+  const summary = details.querySelector('summary.infoIcon');
+  const body = details.querySelector('.infoHelpBody');
+  if (!summary || !body) return;
+  const rect = summary.getBoundingClientRect();
+  const width = Math.min(430, window.innerWidth - 24);
+  const left = Math.max(12, Math.min(rect.left, window.innerWidth - width - 12));
+  const top = Math.min(rect.bottom + 7, Math.max(12, window.innerHeight - 140));
+  body.style.width = width + 'px';
+  body.style.left = left + 'px';
+  body.style.top = top + 'px';
+  body.style.maxHeight = Math.max(120, window.innerHeight - top - 12) + 'px';
+}
+function initInfoPopovers(){
+  const all = Array.from(document.querySelectorAll('details.infoHelp'));
+  all.forEach(details => details.addEventListener('toggle', () => {
+    if (!details.open) return;
+    all.forEach(other => { if (other !== details) other.open = false; });
+    positionInfoPopover(details);
+  }));
+  document.addEventListener('click', event => {
+    all.forEach(details => { if (details.open && !details.contains(event.target)) details.open = false; });
+  });
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape') all.forEach(details => { details.open = false; });
+  });
+  window.addEventListener('resize', () => all.forEach(details => { details.open = false; }));
+  document.addEventListener('scroll', event => {
+    all.forEach(details => { if (details.open && !details.contains(event.target)) details.open = false; });
+  }, true);
+}
+initInfoPopovers();
+
 /* ===== page state persistence ===== */
 const CONTINUATION = $('backtestPageMode').dataset.continuation === '1';
 const BT_STATE_KEY  = CONTINUATION ? 'continuation_state_v1' : 'backtest_page_state_v1';
 const BT_RESULT_KEY = CONTINUATION ? 'continuation_result_v1' : 'backtest_result_v1';
 const CONTINUATION_APPLIED_KEY = 'continuation_applied_config_v1';
+const CONTINUATION_RESET_HOLD_KEY = 'continuation_reset_hold_v1';
 let continuationBooting = CONTINUATION;
 let continuationApplied = null;
 let continuationRenderedConfig = null;
+let continuationResyncRequest = null;
+
+// Flask may sort JSON object keys. Settings equality and preview context identity
+// must not depend on that transport ordering, including nested indicator params.
+function continuationStableValue(value){
+  if (Array.isArray(value)) return value.map(continuationStableValue);
+  if (value && typeof value === 'object') {
+    const sorted = {};
+    for (const key of Object.keys(value).sort()) sorted[key] = continuationStableValue(value[key]);
+    return sorted;
+  }
+  return value;
+}
+function continuationConfigString(value){ return JSON.stringify(continuationStableValue(value)); }
+function continuationConfigsEqual(a, b){ return !!a && !!b && continuationConfigString(a) === continuationConfigString(b); }
+function continuationResyncForScan(cfg){
+  if (!CONTINUATION) return null;
+  const targetSymbol = String(cfg.symbol || '').toUpperCase();
+  return continuationResyncRequest?.symbol === targetSymbol ? {...continuationResyncRequest} : null;
+}
+function setContinuationResetHold(cfg){
+  if (!CONTINUATION || !cfg) return;
+  try { sessionStorage.setItem(CONTINUATION_RESET_HOLD_KEY, continuationConfigString(cfg)); } catch(e){}
+}
+function clearContinuationResetHold(){
+  if (!CONTINUATION) return;
+  try { sessionStorage.removeItem(CONTINUATION_RESET_HOLD_KEY); } catch(e){}
+}
+function continuationResetHeld(cfg){
+  if (!CONTINUATION || !cfg) return false;
+  try { return sessionStorage.getItem(CONTINUATION_RESET_HOLD_KEY) === continuationConfigString(cfg); }
+  catch(e) { return false; }
+}
 
 function collectBtState(){
   const state = {};
@@ -801,12 +922,122 @@ async function tryFetchServerLastBacktest(){
     return true;
   } catch(e){ return false; }
 }
+async function tryRestoreContinuationLedger(){
+  if (!CONTINUATION || !continuationApplied) return false;
+  try {
+    const response = await fetch('/research/api/continuation/restore', {
+      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(continuationApplied),
+    });
+    const payload = await response.json();
+    if (!payload.ok || !payload.result) return false;
+    const data = payload.result;
+    data.continuation = data.continuation || {};
+    data.continuation.applied_cfg = continuationApplied;
+    renderBacktest(data);
+    updateInProcess(data, continuationApplied);
+    saveBtResult(data);
+    setStatus(`persistent ledger restored · revision ${data.continuation.ledger?.revision ?? '—'} · ${data.trades.length} trade(s)`, 'ok');
+    return true;
+  } catch(e) { return false; }
+}
 document.body.addEventListener('change', saveBtState);
 document.body.addEventListener('input',  saveBtState);
 
 /* extract the render logic so restore can reuse it */
 let continuationQuote = null;
 let continuationPendingSignals = [];
+const CONTINUATION_LEDGER_DISCLOSURE_KEY = 'continuation_ledger_disclosure_v1';
+function initContinuationLedgerDisclosure(){
+  const panel = $('continuationLedgerDisclosure');
+  if (!CONTINUATION || !panel) return;
+  try { panel.open = localStorage.getItem(CONTINUATION_LEDGER_DISCLOSURE_KEY) !== 'closed'; }
+  catch(e) { panel.open = true; }
+  panel.addEventListener('toggle', () => {
+    try { localStorage.setItem(CONTINUATION_LEDGER_DISCLOSURE_KEY, panel.open ? 'open' : 'closed'); } catch(e){}
+  });
+}
+const CONTINUATION_PAPER_DISCLOSURE_KEY = 'continuation_paper_preview_disclosure_v1';
+function initContinuationPaperPreviewDisclosure(){
+  const panel = $('continuationPaperPreviewDisclosure');
+  if (!CONTINUATION || !panel) return;
+  try { panel.open = localStorage.getItem(CONTINUATION_PAPER_DISCLOSURE_KEY) !== 'closed'; }
+  catch(e) { panel.open = true; }
+  panel.addEventListener('toggle', () => {
+    try { localStorage.setItem(CONTINUATION_PAPER_DISCLOSURE_KEY, panel.open ? 'open' : 'closed'); } catch(e){}
+  });
+}
+function renderContinuationLedger(data){
+  if (!CONTINUATION || !$('continuationLedgerStatus')) return;
+  const c = data.continuation || {}, ledger = c.ledger || {};
+  const status = $('continuationLedgerStatus'), summaryState = $('continuationLedgerSummary');
+  status.replaceChildren();
+  if (c.ltp_supported === false) {
+    summaryState.textContent = '· not active for this selection';
+    summaryState.style.color = 'var(--muted)';
+    status.textContent = c.ltp_unsupported_reason || 'LTP trading requires Simple + WaveTrend only; recalculated Backtest view is unchanged.';
+    return;
+  }
+  summaryState.textContent = '· direct LTP signal processing';
+  summaryState.style.color = 'var(--good)';
+  const summary = document.createElement('div');
+  summary.textContent = `Ledger revision ${ledger.revision ?? '—'} · cash ${ledger.cash ?? '—'} · recovery pending ${ledger.recovery_pending ?? '—'} · persistent simulation only · ${c.last_scan_at ? 'last full scan ' + c.last_scan_at : 'waiting for scan'}.`;
+  status.appendChild(summary);
+  const tick = c.last_tick;
+  if (tick) {
+    const outcomes = (tick.outcomes || []).map(o => [o.type, o.kind || o.reason || '', o.entry_id || o.signal_id || ''].filter(Boolean).join(' '));
+    const line = document.createElement('div');
+    line.textContent = `Last accepted tick ${tick.quote_time || '—'} · ${outcomes.length ? outcomes.join(' | ') : 'no trade rule fired'}`;
+    status.appendChild(line);
+  }
+  const resync = c.last_resync;
+  if (resync) {
+    const line = document.createElement('div');
+    const old = resync.discarded_position;
+    const oldText = old ? `${old.side} ${old.quantity} @ ${old.entry_price} · entry ${fmtTradeTime(old.entry_time)} IST` : 'no open position';
+    line.textContent = `RESYNCED · manual reset · ${fmtTradeTime(resync.at)} IST · discarded ${oldText} and ${resync.previous_closed_trades || 0} prior closed ledger trade(s); latest Backtest adopted.`;
+    line.style.color = 'var(--good)';
+    status.appendChild(line);
+  }
+}
+function continuationPnlOriginSummary(c, trades){
+  const empty = () => ({realized_pnl:0, estimated_open_pnl:0, total_pnl:0});
+  const summary = {backtest:empty(), continuation:empty()};
+  const supplied = c.pnl_by_entry_origin;
+  if (supplied && supplied.backtest && supplied.continuation) {
+    for (const origin of ['backtest', 'continuation']) {
+      for (const field of ['realized_pnl', 'estimated_open_pnl', 'total_pnl']) {
+        const value = Number(supplied[origin][field]);
+        summary[origin][field] = Number.isFinite(value) ? value : 0;
+      }
+    }
+    return summary;
+  }
+  // Older cached results have no server breakdown. Their persistent Simple/WT
+  // rows still carry entry origin; unsupported modes are wholly Backtest P&L.
+  if (c.ltp_supported === false) {
+    summary.backtest.realized_pnl = Number(c.realized_pnl) || 0;
+    summary.backtest.estimated_open_pnl = Number(c.estimated_open_pnl) || 0;
+  } else {
+    for (const trade of trades || []) {
+      const origin = trade.origin === 'ltp' ? 'continuation' : 'backtest';
+      const field = trade.reason === 'open (estimate)' ? 'estimated_open_pnl' : 'realized_pnl';
+      const value = Number(trade.pnl);
+      if (Number.isFinite(value)) summary[origin][field] += value;
+    }
+  }
+  for (const values of Object.values(summary))
+    values.total_pnl = values.realized_pnl + values.estimated_open_pnl;
+  return summary;
+}
+function continuationPnlOriginCard(c, trades, fmt){
+  const summary = continuationPnlOriginSummary(c, trades);
+  const row = (label, origin) => {
+    const values = summary[origin];
+    const title = `${label}: realised ${fmt(values.realized_pnl)} · estimated open ${fmt(values.estimated_open_pnl)} · combined ${fmt(values.total_pnl)}. Attributed by position entry origin.`;
+    return `<div class="v pnlOriginRow" title="${title}"><span class="pnlOriginLabel">${label}</span><span class="${cls(values.total_pnl)}">${fmt(values.total_pnl)}</span></div>`;
+  };
+  return `<div class="card pnlOriginCard"><div class="k">P&amp;L by entry origin</div><div class="pnlOriginBasis">Realised + estimated open</div>${row('Backtest', 'backtest')}${row('Continuation', 'continuation')}</div>`;
+}
 function renderBacktest(data){
   if (CONTINUATION) {
     continuationRenderedConfig = data.continuation?.applied_cfg || null;
@@ -824,14 +1055,17 @@ function renderBacktest(data){
       quoteStatus.textContent = `Unavailable${c.ltp_symbol ? ' for ' + c.ltp_symbol : ''}; Yahoo returned no usable quote. Retry a scan; see terminal for errors.`;
       quoteStatus.style.color = 'var(--bad)';
     } else {
-      quoteStatus.textContent = `${continuationQuote}${c.ltp_symbol ? ' · ' + c.ltp_symbol : ''} · fetched with last scan; quote time unknown`;
-      quoteStatus.style.color = 'var(--muted)';
+      const quoteTime = c.quote_time ? ` · source ${c.quote_time}` : '';
+      const status = c.ltp_status && c.ltp_status !== 'ok' ? ` · ${c.ltp_status}` : '';
+      quoteStatus.textContent = `${continuationQuote}${c.ltp_symbol ? ' · ' + c.ltp_symbol : ''}${status}${quoteTime}`;
+      quoteStatus.style.color = ['stale','unknown_time','invalid_time','restored'].includes(c.ltp_status) ? 'var(--bad)' : 'var(--muted)';
     }
+    renderContinuationLedger(data);
   }
   if (CONTINUATION && data.continuation) {
     const c = data.continuation;
     const fmt = n => Number(n || 0).toLocaleString(undefined, {maximumFractionDigits:2});
-    $('cards').innerHTML = [['Completed trades',c.completed_trades],['Open positions',c.open_positions],['Realised P&L (incl. closed cycle legs)',fmt(c.realized_pnl)],['Estimated open P&L',fmt(c.estimated_open_pnl)],['Last data candle',c.valuation_time || '—'],['Last strategy candle close',c.valuation_price ?? '—']].map(([k,v]) => `<div class="card"><div class="k">${k}</div><div class="v">${v}</div></div>`).join('');
+    $('cards').innerHTML = [['Completed trades',c.completed_trades],['Open positions',c.open_positions],['Realised P&L (incl. closed cycle legs)',fmt(c.realized_pnl)],['Estimated open P&L',fmt(c.estimated_open_pnl)],['Last data candle',c.valuation_time || '—'],['Last strategy candle close',c.valuation_price ?? '—']].map(([k,v]) => `<div class="card"><div class="k">${k}</div><div class="v">${v}</div></div>`).join('') + continuationPnlOriginCard(c, data.trades, fmt);
   } else renderCards(data.metrics, data.trades);
   renderLatestSignal(data.events, data.signal_buffer_pts, data.symbol);
   renderTrades(data.trades, data.strategy_mode || 'simple');
@@ -1344,6 +1578,10 @@ function readCfg(){
     recovery_trail_enabled:    $('cfg_rec_trail').checked,
     recovery_trail_premium:    parseFloat($('cfg_rec_premium').value),
     recovery_trail_step:       parseFloat($('cfg_rec_step').value),
+
+    // Continuation's already-triggered market-now rule (display-only elsewhere).
+    allow_already_triggered:    CONTINUATION ? $('monitorAlreadyTriggered').checked : false,
+    already_triggered_max_pct:  CONTINUATION ? parseFloat($('monitorMaxDiff').value) : 1,
   };
 }
 
@@ -1472,11 +1710,14 @@ function _cmpVals(a, b){
   if (!isNaN(an) && !isNaN(bn)) return an - bn;
   return String(a).localeCompare(String(b));
 }
+const TIME_SORT_KEYS = new Set(['entry_t', 'exit_t', 'valid_t', 'trigger_t']);
 function _multiSort(rows, spec){
   if (!spec.length) return rows.slice();
   return rows.slice().sort((a, b) => {
     for (const {key, dir} of spec){
-      const c = _cmpVals(a[key], b[key]);
+      const left = TIME_SORT_KEYS.has(key) ? tradeTimeMs(a[key]) : a[key];
+      const right = TIME_SORT_KEYS.has(key) ? tradeTimeMs(b[key]) : b[key];
+      const c = _cmpVals(left, right);
       if (c !== 0) return dir === 'desc' ? -c : c;
     }
     return 0;
@@ -1595,6 +1836,45 @@ function renderLatestSignal(events, buffer, symbol){
 function _tradeSig(t){
   return [t.entry_t, t.entry_px, t.exit_t, t.exit_px, t.pnl].join('|');
 }
+function tradeTimeMs(value){
+  if (!value) return null;
+  const raw = String(value).trim();
+  if (!raw) return null;
+  const iso = raw.replace(' ', 'T');
+  // Strategy candles without an explicit offset use the app's IST convention.
+  const normalized = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(iso) ? iso : iso + '+05:30';
+  const milliseconds = Date.parse(normalized);
+  return Number.isFinite(milliseconds) ? milliseconds : null;
+}
+function fmtTradeTime(value){
+  if (!value) return '—';
+  const milliseconds = tradeTimeMs(value);
+  if (milliseconds == null) return String(value).slice(0, 16).replace('T', ' ');
+  // ISO-shift formatting is deterministic and does not depend on device timezone.
+  return new Date(milliseconds + 5.5 * 60 * 60 * 1000).toISOString().slice(0, 16).replace('T', ' ');
+}
+
+function newestInstantFirst(a, b){
+  if (a == null && b == null) return 0;
+  if (a == null) return 1;
+  if (b == null) return -1;
+  return b - a;
+}
+function continuationTradeNewestFirst(a, b){
+  // Latest activity is an exit for a closed row and entry for an open row.
+  // A flip's new open leg wins a same-instant tie against its closed old leg.
+  const aOpen = a.reason === 'open (estimate)', bOpen = b.reason === 'open (estimate)';
+  const byTime = newestInstantFirst(
+    tradeTimeMs(aOpen ? a.entry_t : (a.exit_t || a.entry_t)),
+    tradeTimeMs(bOpen ? b.entry_t : (b.exit_t || b.entry_t)));
+  if (byTime) return byTime;
+  if (aOpen !== bOpen) return aOpen ? -1 : 1;
+  return (Number(b._seq) || b._i || 0) - (Number(a._seq) || a._i || 0);
+}
+function continuationSignalNewestFirst(a, b){
+  return newestInstantFirst(tradeTimeMs(a.valid_t), tradeTimeMs(b.valid_t)) ||
+    (Number(b._process_i) || 0) - (Number(a._process_i) || 0);
+}
 
 function renderTrades(trades, stratMode){
   _lastTradesData = trades || [];
@@ -1612,7 +1892,9 @@ function renderTrades(trades, stratMode){
 
   // rows with stable _i to keep detail mapping intact
   const indexed = _lastTradesData.map((t, i) => ({ ...t, _i: i }));
-  const sorted  = CONTINUATION && !TRADES_SORT.length ? indexed.slice().reverse() : _multiSort(indexed, TRADES_SORT);
+  const sorted = CONTINUATION && !TRADES_SORT.length
+    ? indexed.slice().sort(continuationTradeNewestFirst)
+    : _multiSort(indexed, TRADES_SORT);
 
   const rows = sorted.map((t, r) => {
     const i         = t._i;
@@ -1631,13 +1913,13 @@ function renderTrades(trades, stratMode){
       <tr class="tradeRow ${hasDetail ? 'hasDetail' : ''}" data-i="${i}" data-sig="${sig}">
         <td>${arrow}${r + 1}</td>
         <td class="${t.side === 'long' ? 'buy' : 'sell'}">${t.side}</td>
-        <td>${t.key.toUpperCase()}</td>
+        <td>${String(t.key || 'wt').toUpperCase()}${CONTINUATION && t.entry_kind ? `<div class="mut" style="font-size:9px">${t.entry_kind}${t.exit_origin ? ' · exit ' + t.exit_origin : ''}</div>` : ''}</td>
         ${CONTINUATION ? `<td>${t.wt_val != null ? t.wt_val : '—'}</td>` : ''}
         <td>${capital}</td>
-        <td>${t.entry_t.slice(0, 16).replace('T', ' ')}</td>
+        <td>${fmtTradeTime(t.entry_t)}</td>
         <td>${t.entry_px}</td>
         ${CONTINUATION ? `<td>${continuationQuote != null ? continuationQuote : '—'}</td>` : `<td>${t.wt_val != null ? t.wt_val : '—'}</td>`}
-        <td>${t.exit_t.slice(0, 16).replace('T', ' ')}</td>
+        <td>${fmtTradeTime(t.exit_t)}</td>
         <td>${t.exit_px}</td>
         <td>${qty}</td>
         <td>${t.bars}</td>
@@ -1658,11 +1940,11 @@ function renderTrades(trades, stratMode){
            <span class="detTag">L${k + 1}</span>
            <span class="${sigCl}" style="font-weight:700;margin-right:8px;
                   display:inline-block;min-width:38px">${sigSide}</span>
-           <span style="color:var(--fg)">${e.t.slice(0, 16).replace('T', ' ')}</span>
+           <span style="color:var(--fg)">${fmtTradeTime(e.t)}</span>
            <span style="color:var(--muted)"> @ </span><b>${e.px}</b>
            <span style="color:var(--muted)"> · qty </span><b>${e.qty}</b>
            <span style="color:var(--muted)"> → </span>
-           <span style="color:var(--fg)">${(e.t_out || '').slice(0, 16).replace('T', ' ')}</span>
+           <span style="color:var(--fg)">${fmtTradeTime(e.t_out)}</span>
            <span style="color:var(--muted)"> @ </span><b>${e.px_out || ''}</b>
            <span style="color:var(--muted)"> · leg P&L </span>
            <b class="${legCl}">${lp}</b>
@@ -1681,7 +1963,7 @@ function renderTrades(trades, stratMode){
             ${lines}
             <div class="detLine" style="margin-top:6px;color:var(--good)">
               <span class="detTag">EXIT</span>
-              ${t.exit_t.slice(0, 16).replace('T', ' ')}
+              ${fmtTradeTime(t.exit_t)}
               · @ <b>${t.exit_px}</b>
               · close qty <b>${qty}</b>
               · reason <b>${t.reason}</b>
@@ -1706,10 +1988,10 @@ function renderTrades(trades, stratMode){
         ${th('key', 'Source')}
         ${CONTINUATION ? th('wt_val', 'Valid WT Val') : ''}
         ${th('capital_used', 'Capital Used')}
-        ${th('entry_t', 'Entry time')}
+        ${th('entry_t', 'Entry time (IST)')}
         ${th('entry_px', 'Avg entry')}
         ${CONTINUATION ? '<th title="Yahoo quote may be delayed or prior close; timestamp unavailable. Not used for simulated P&amp;L.">LTP (Yahoo)</th>' : th('wt_val', 'Valid WT Val')}
-        ${th('exit_t', 'Exit time')}
+        ${th('exit_t', 'Exit time (IST)')}
         ${th('exit_px', 'Exit px')}
         ${th('total_qty', 'Qty')}
         ${th('bars', 'Bars')}
@@ -1807,7 +2089,8 @@ function renderEvents(events){
     </div>`;
 
   const sorted = CONTINUATION && !EVENTS_SORT.length
-    ? decorated.slice().sort((a,b) => String(b.trigger_t || b.valid_t).slice(0,16).replace('T',' ').localeCompare(String(a.trigger_t || a.valid_t).slice(0,16).replace('T',' ')))
+    ? decorated.slice().sort((a,b) => newestInstantFirst(
+        tradeTimeMs(a.trigger_t || a.valid_t), tradeTimeMs(b.trigger_t || b.valid_t)) || b._i - a._i)
     : _multiSort(decorated, EVENTS_SORT);
 
   const rows = sorted.map((e, r) => {
@@ -1825,7 +2108,7 @@ function renderEvents(events){
       <td>${wtStr}${filtTag}</td>
       <td>${e.is_pending ? '—' : e.trigger_t.slice(0, 16).replace('T', ' ')}</td>
       <td>${e.is_pending ? '—' : e.entry_price.toFixed(2)}</td>
-      ${CONTINUATION ? `<td>${e.is_pending ? (e.quote_crossed ? 'Quote crossed · awaiting scan' : 'Waiting (closed bars)') : (e.filtered ? 'Filtered' : 'Triggered')}</td>` : ''}
+      ${CONTINUATION ? `<td>${e.is_pending ? (e.quote_crossed ? 'Quote crossed · evaluated by LTP ledger; see Trades/status' : 'Waiting (closed bars)') : (e.filtered ? 'Filtered' : 'Triggered')}</td>` : ''}
     </tr>`;
   }).join('');
 
@@ -1861,6 +2144,11 @@ function renderEvents(events){
 }
 
 async function runBacktest(){
+  if (CONTINUATION && continuationResetHeld(continuationApplied)) {
+    setContinuationState('RESET EMPTY · PAUSED', '#e3b341');
+    $('continuationStatus').textContent = 'Reset hold blocks automatic recalculation. Press Scan now to start again.';
+    return;
+  }
   /* hide batch panel when running single */
   if (!$('batchMode').checked) $('batchResultsWrap').hidden = true;
   if (CONTINUATION && !continuationApplied && !applyContinuationSettings(false)) {
@@ -1870,6 +2158,8 @@ async function runBacktest(){
     return;
   }
   const cfg = CONTINUATION ? JSON.parse(JSON.stringify(continuationApplied)) : readCfg();
+  const targetSymbol = String(cfg.symbol || '').toUpperCase();
+  const resyncRequest = continuationResyncForScan(cfg);
   const ind = cfg.indicators;
   if (!ind.wt && !ind.ce && !ind.st){ setStatus('pick at least one source', 'err'); if (CONTINUATION) { stopContinuation(); $('continuationStatus').textContent='Automatic refresh stopped: select an indicator.'; } return; }
   const activeSrcCount = [ind.wt, ind.ce, ind.st].filter(Boolean).length;
@@ -1880,6 +2170,9 @@ async function runBacktest(){
   const btn = $('run');
   if (btn.disabled) return;
   btn.disabled = true; if (CONTINUATION) $('applyContinuation').disabled = true; setStatus('running…');
+  const scanGeneration = CONTINUATION ? ++continuationScanGeneration : 0;
+  const scanController = CONTINUATION ? new AbortController() : null;
+  if (CONTINUATION) continuationScanAbort = scanController;
   if (CONTINUATION) {
     clearTimeout(continuationTimer);
     clearInterval(continuationCountdown);
@@ -1890,11 +2183,13 @@ async function runBacktest(){
   try {
     const res = await fetch(CONTINUATION ? '/research/api/continuation/run' : '/research/api/backtest/run', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(cfg),
+      body: JSON.stringify(resyncRequest ? {...cfg, resync_persistent:true, resync_reason:resyncRequest.reason} : cfg), ...(CONTINUATION ? {signal: scanController.signal} : {}),
     });
     const data = await res.json();
+    if (CONTINUATION && scanGeneration !== continuationScanGeneration) return;
     if (!data.ok){
       if (CONTINUATION) {
+        if (data.persistence_error) stopContinuation();
         const oldSymbol = continuationRenderedConfig?.symbol || lastMonitorCfg?.symbol || 'unknown';
         const d = data.diagnostic;
         const details = d ? ` · ${d.bars} candles · ${d.from} → ${d.to} · requested ${d.requested_period}` : '';
@@ -1905,6 +2200,11 @@ async function runBacktest(){
       return;
     }
 
+    if (CONTINUATION && resyncRequest && continuationResyncRequest?.symbol === targetSymbol) {
+      continuationResyncRequest = null;
+      // Explicit Backtest resync also restores newest-first display defaults.
+      TRADES_SORT.length = 0; EVENTS_SORT.length = 0; expandedTradeSigs.clear();
+    }
     // stash the strategy mode so renderers know whether to show Levels column
     data.strategy_mode = cfg.strategy_mode;
     if (CONTINUATION && data.continuation) { data.continuation.client_scan_at = new Date().toISOString(); data.continuation.applied_cfg = cfg; }
@@ -1915,13 +2215,16 @@ async function runBacktest(){
         : `JSON snapshot not saved: ${jsonStatus?.error || 'update research_routes.py and restart Arena'}; any previous file may be stale.`;
       updateContinuationChanges(data, cfg); updateInProcess(data, cfg); updateOrderActions(data, cfg, false); writeInProcessSheet(true);
       const previewSaved = await saveOrderPreview(data, cfg);
-      if (previewSaved) await paperPreviewTick(cfg.symbol, data.continuation?.ltp);
+      if (scanGeneration !== continuationScanGeneration) return;
+      if (previewSaved) await paperPreviewTick(cfg.symbol, data.continuation?.ltp, data.continuation || {});
+      if (scanGeneration !== continuationScanGeneration) return;
       refreshInProcessSnapshot();
     }
     renderBacktest(data);
     saveBtResult(data);
     setStatus(`${data.bars} bars · ${data.events.length} signals · ${data.trades.length} trades · ${data.ms} ms${CONTINUATION ? ' · refreshed ' + new Date().toLocaleTimeString() : ''}`, 'ok');
   } catch (e){
+    if (CONTINUATION && scanGeneration !== continuationScanGeneration) return;
     if (CONTINUATION) {
       const oldSymbol = continuationRenderedConfig?.symbol || lastMonitorCfg?.symbol || 'unknown';
       $('inProcessJsonStatus').textContent = `STALE: request for ${cfg.symbol} failed. Displayed results are from ${oldSymbol}; JSON preview was not updated.`;
@@ -1930,10 +2233,20 @@ async function runBacktest(){
     setStatus(CONTINUATION ? 'Request failed; previous results are stale' : 'request failed', 'err'); console.error(e);
   } finally {
     btn.disabled = false;
-    if (CONTINUATION) {
+    if (CONTINUATION && scanGeneration === continuationScanGeneration) {
+      continuationScanAbort = null;
       $('applyContinuation').disabled = false; updateAppliedStatus();
-      if ($('continuationAuto').checked) { scheduleContinuation(); scheduleContinuationLtp(); }
-      else { setContinuationState('STOPPED', '#8b949e'); $('continuationStatus').textContent = 'Automatic refresh is off; no further scans scheduled.'; }
+      if ($('continuationAuto').checked) scheduleContinuation();
+      else if ($('continuationLtpPoll').checked) {
+        setContinuationState('LTP ONLY', '#3fb950');
+        $('continuationStatus').textContent = 'Recurring timer scans are off; LTP polls and required closed-bar refreshes remain enabled.';
+      } else {
+        setContinuationState('STOPPED', '#8b949e');
+        $('continuationStatus').textContent = 'Automatic refresh and LTP polling are off. Manual Scan now starts a new active ledger context.';
+      }
+      scheduleContinuationLtp();
+    } else if (CONTINUATION) {
+      $('applyContinuation').disabled = false;
     }
   }
 }
@@ -1942,11 +2255,89 @@ function updateAppliedStatus(){
   const el = $('continuationAppliedStatus');
   if (!continuationApplied) { el.textContent = 'Settings not yet applied; first scan applies current values.'; return; }
   try {
-    const dirty = JSON.stringify(readCfg()) !== JSON.stringify(continuationApplied);
+    const dirty = !continuationConfigsEqual(readCfg(), continuationApplied);
     el.textContent = dirty ? 'Changes not applied — scans still use previous settings.' : 'Settings applied';
     el.style.color = dirty ? '#e3b341' : 'var(--good)';
   } catch(e) { el.textContent = 'Check settings'; }
 }
+function clearContinuationBlocks(symbol){
+  // Clear both the rendered rows and their session restore source. The server
+  // has already removed the durable context; do not save an empty pseudo-scan.
+  try { sessionStorage.removeItem(BT_RESULT_KEY); } catch(e){}
+  continuationRenderedConfig = null;
+  continuationQuote = null;
+  continuationPendingSignals = [];
+  continuationResyncRequest = null;
+  lastMonitorData = null; lastMonitorCfg = null;
+  TRADES_SORT.length = 0; EVENTS_SORT.length = 0; expandedTradeSigs.clear();
+  renderTrades([], 'simple');
+  renderEvents([]);
+  renderWTAnalytics([]);
+  $('inProcessBody').replaceChildren();
+  $('inProcessPosition').textContent = 'Position: none · current symbol was cleared by Common reset.';
+  $('inProcessStatus').textContent = `RESET EMPTY · ${symbol} has no saved Continuation ledger, trades or signals. Press Scan now only when you want to start again.`;
+  $('inProcessJsonStatus').textContent = 'Previous JSON snapshot is stale after reset. The pending JSON queue and Paper Positions/Orders were not changed.';
+  $('cards').replaceChildren();
+  $('latestSig').style.display = 'none';
+  $('continuationChanges').textContent = 'Cleared by Common reset.';
+  $('continuationLedgerSummary').textContent = '· empty after common reset';
+  $('continuationLedgerSummary').style.color = 'var(--muted)';
+  $('continuationLedgerStatus').textContent = `${symbol} persistent Continuation ledger removed. Other symbol ledgers are unchanged.`;
+  $('continuationLastScan').textContent = '—';
+  $('continuationQuoteStatus').textContent = 'Reset; no active quote';
+  $('continuationLtpState').textContent = 'Reset hold: no LTP poll until Scan now; enabled preferences are retained.';
+  window._lastBT = null;
+  setStatus(`Common reset complete · ${symbol} Trades, All signals and In Process are empty`, 'ok');
+}
+async function requestContinuationCommonReset(){
+  if ($('run').disabled) { $('continuationStatus').textContent = 'Wait for the current scan before Common reset.'; return; }
+  if (!continuationApplied && !applyContinuationSettings(false)) return;
+  const symbol = String(continuationApplied?.symbol || '').toUpperCase();
+  if (!symbol) { $('continuationStatus').textContent = 'Apply a symbol before Common reset.'; return; }
+  if (!confirm('PERMANENTLY CLEAR ONLY ' + symbol + '? Common reset will delete this symbol\'s saved Continuation ledger and EMPTY Trades, All signals and In Process. It will NOT run a Backtest or refill them. Automatic scans and LTP polling will pause on a reset hold until Scan now; their enabled checkbox preferences and Paper Preview state are retained. Other symbols, Paper Positions/Orders, the pending JSON queue and Paper Trading are not changed.')) return;
+  const workflowPreferences = {
+    auto: $('continuationAuto').checked,
+    ltp: $('continuationLtpPoll').checked,
+  };
+  haltContinuationBrowserWorkflows('Common reset in progress; automatic scans and LTP polling are paused…');
+  const button = $('continuationCommonReset');
+  button.disabled = true; $('continuationResync').disabled = true;
+  $('run').disabled = true; $('applyContinuation').disabled = true;
+  try {
+    const response = await fetch('/research/api/continuation/reset', {
+      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(continuationApplied),
+    });
+    const data = await response.json();
+    if (!response.ok || !data.ok) throw new Error(data.error || 'Common reset failed');
+    clearContinuationBlocks(symbol);
+    setContinuationResetHold(continuationApplied);
+    $('continuationAuto').checked = workflowPreferences.auto;
+    $('continuationLtpPoll').checked = workflowPreferences.ltp;
+    setContinuationState('RESET EMPTY · PAUSED', '#e3b341');
+    saveBtState();
+    $('continuationStatus').textContent = `RESET EMPTY on server (epoch ${data.epoch ?? '—'}). ${data.removed ? 'Saved ledger deleted.' : 'No saved ledger existed.'} Enabled preferences retained; press Scan now to resume.`;
+  } catch(e) {
+    $('continuationStatus').textContent = 'Common reset could not be confirmed: ' + e.message + '. Workflows remain stopped; reload to verify the saved state before retrying.';
+    setStatus('Common reset failed or was not confirmed', 'err');
+  } finally {
+    button.disabled = false; $('continuationResync').disabled = false;
+    $('run').disabled = false; $('applyContinuation').disabled = false;
+    updateAppliedStatus();
+  }
+}
+if (CONTINUATION) $('continuationCommonReset').addEventListener('click', requestContinuationCommonReset);
+function requestContinuationResync(){
+  if ($('run').disabled) { $('continuationStatus').textContent = 'Wait for the current scan before resetting this symbol.'; return; }
+  if (!continuationApplied && !applyContinuationSettings(false)) return;
+  const symbol = String(continuationApplied?.symbol || '').toUpperCase();
+  if (!symbol) { $('continuationStatus').textContent = 'Apply a symbol before resyncing.'; return; }
+  if (!confirm('Resync ONLY ' + symbol + ' from Backtest? This intentionally REPOPULATES Trades, All signals and In Process with the latest recalculated Backtest state. Missed LTP fills are not recovered; Backtest fills are hypothetical. Use Common reset instead if you want empty blocks. Other symbols, Paper Positions/Orders, the pending JSON queue and Paper Trading are not changed.')) return;
+  continuationResyncRequest = {symbol, reason:'manual'};
+  clearContinuationResetHold();
+  $('continuationStatus').textContent = 'Backtest resync requested: repopulating Trades, All signals and In Process for ' + symbol + '…';
+  runBacktest();
+}
+if (CONTINUATION) $('continuationResync').addEventListener('click', requestContinuationResync);
 function applyContinuationSettings(runNow = true){
   const cfg = readCfg(), sources = cfg.indicators;
   const count = [sources.wt, sources.ce, sources.st].filter(Boolean).length;
@@ -1963,15 +2354,16 @@ function applyContinuationSettings(runNow = true){
     return false;
   }
   continuationApplied = JSON.parse(JSON.stringify(cfg));
+  if (runNow) clearContinuationResetHold();
   try { localStorage.setItem(CONTINUATION_APPLIED_KEY, JSON.stringify(continuationApplied)); } catch(e){}
   saveBtState(); updateAppliedStatus();
-  if (runNow && $('continuationAuto').checked && !$('run').disabled) {
+  if (runNow && ($('continuationAuto').checked || $('continuationLtpPoll').checked) && !$('run').disabled) {
     clearTimeout(continuationTimer); clearInterval(continuationCountdown); runBacktest();
   }
   return true;
 }
 if (CONTINUATION) $('applyContinuation').addEventListener('click', () => applyContinuationSettings(true));
-$('run').addEventListener('click', runBacktest);
+$('run').addEventListener('click', () => { clearContinuationResetHold(); runBacktest(); });
 let lastMonitorData = null;
 let lastMonitorCfg = null;
 function formatInProcessValidTime(value){
@@ -1986,14 +2378,15 @@ function updateInProcess(data, cfg, recheck = false){
   const openPositions = (data.trades || []).filter(t => t.reason === 'open (estimate)');
   const position = $('inProcessPosition');
   position.textContent = openPositions.length
-    ? openPositions.map(t => `Position: ${String(t.side || '').toUpperCase()} at ${t.entry_px} · waiting for exit (simulated)`).join(' | ')
-    : 'Position: none open in the recalculated backtest.';
+    ? openPositions.map(t => `Position: ${String(t.side || '').toUpperCase()} ${t.total_qty || ''} at ${t.entry_px} · ${t.entry_kind || 'backtest_open'} · waiting for exit (persistent simulation)`).join(' | ')
+    : 'Position: none open in the persistent Continuation ledger.';
   if (!monitor) { status.textContent = 'Monitor unavailable: update research_backtest.py and research_routes.py, restart Arena and scan again.'; return; }
   if (monitor.status !== 'ok') { status.textContent = monitor.reason || 'Monitor unavailable.'; return; }
-  const signals = monitor.signals || [];
+  const signals = (monitor.signals || []).map((q, i) => ({...q, _process_i: i}))
+    .sort(continuationSignalNewestFirst);
   const quote = data.continuation?.ltp;
-  const limitValue = Number($('monitorMaxDiff').value);
-  const validLimit = $('monitorMaxDiff').value !== '' && Number.isFinite(limitValue) && limitValue >= 0;
+  const limitValue = Number(cfg.already_triggered_max_pct);
+  const validLimit = Number.isFinite(limitValue) && limitValue >= 0;
   status.textContent = `Last included candle: ${monitor.last_closed_t || '—'} · pending rule: ${monitor.rule || '—'} · ${signals.length} signal(s).`;
   if (!signals.length) status.textContent += ' No pending WT signal.';
   for (const q of signals){
@@ -2017,20 +2410,29 @@ function updateInProcess(data, cfg, recheck = false){
         Number.isFinite(Number(t.entry_px)) && Math.abs(Number(t.entry_px) - expectedFill) <= 0.011);
     const sameOpen = cfg.strategy_mode === 'simple' && sign && openPositions.some(t =>
       t.side === (sign > 0 ? 'long' : 'short'));
+    const qTime = tradeTimeMs(q.valid_t);
+    const olderOppositePending = q.kind === 'pending' && qTime != null && signals.some(other =>
+      other.dir !== q.dir && (tradeTimeMs(other.valid_t) ?? -Infinity) > qTime);
     if (openMatch) {
       simpleStatus = 'In position · waiting for exit';
     } else if (sameOpen) {
       simpleStatus = 'Same-side position open · waiting for exit';
     } else if (sign && validQuote && Number.isFinite(threshold) && threshold > 0) {
       const dir = sign > 0 ? 'BUY' : 'SELL';
+      const alreadyTriggeredMarket = cfg.allow_already_triggered && validLimit && level > 0 &&
+        Math.abs(Number(quote) - level) / level * 100 <= limitValue + 1e-9;
       if (!crossed && q.kind === 'pending') {
         simpleOrder = `${dir} STOP-LIMIT · trigger ${sign > 0 ? '>' : '<'} ${threshold.toFixed(4)} · limit not set`;
+      } else if (alreadyTriggeredMarket) {
+        simpleOrder = `${dir} MARKET`;
       } else if (!crossed) {
         simpleStatus = 'Earlier breakout · price returned';
-      } else if ($('monitorAlreadyTriggered').checked && validLimit && level > 0 &&
-                 Math.abs(Number(quote) - level) / level * 100 <= limitValue + 1e-9) {
-        simpleOrder = `${dir} MARKET`;
       } else simpleStatus = 'Crossed · market check off or outside limit';
+    }
+    if (olderOppositePending && simpleStatus === 'Waiting for breakout') {
+      simpleStatus = monitor.rule === 'same_dir'
+        ? 'Older opposite pending · kept by Same-Direction rule'
+        : 'Older opposite pending · kept by Every Cross rule';
     }
     // Live trade (dry-run): mark only actionable MARKET rows. No broker
     // orders are placed — Arena has no broker; this only labels the row
@@ -2039,6 +2441,14 @@ function updateInProcess(data, cfg, recheck = false){
     if (liveTradeOn && simpleOrder.endsWith(' MARKET')) {
       simpleStatus = 'Live trade · ' + simpleStatus;
     }
+    const related = (data.continuation?.last_tick?.outcomes || []).filter(o =>
+      (o.signal_id && o.signal_id === q.signal_id) || (o.entry_id && o.entry_id === q.signal_id));
+    if (related.some(o => o.type === 'entry')) simpleStatus = 'Simulated entry committed · see Trades';
+    else if (related.some(o => o.type === 'exit')) simpleStatus = 'Simulated exit/flip committed · see Trades';
+    else if (related.some(o => o.type === 'duplicate_signal' || o.type === 'consumed')) simpleStatus = 'Already consumed · no duplicate entry';
+    else if (related.some(o => o.type === 'volume_unavailable')) simpleStatus = 'Waiting for complete forming-bar volume';
+    else if (related.some(o => o.type === 'filtered')) simpleStatus = 'Filtered · no simulated entry/exit';
+    else if (related.some(o => o.type === 'already_triggered_limit')) simpleStatus = 'Outside already-triggered Max difference';
     const tr = document.createElement('tr');
     for (const val of [cfg.symbol || data.symbol || '—', String(q.dir || '').toUpperCase(), q.level,
                        formatInProcessValidTime(q.valid_t), validQuote ? Number(quote) : '—',
@@ -2055,8 +2465,8 @@ if (CONTINUATION){
 }
 
 /* ---- In Process: Live trade -> In GSheet -> sheet/tab picker (like Paper) ---- */
-const IN_PROCESS_NOTE_MONITOR = 'Monitoring only: no orders are placed. Signals use closed bars; the newest bar is excluded. An LTP crossing alone does not create a trade. Prices may be delayed; position and filter rules are not fully checked. Breakout triggers need stop-triggered orders, not ordinary limit orders.';
-const IN_PROCESS_NOTE_LIVE = 'Live trade (dry-run) on: actionable MARKET rows are marked "Live trade". No broker orders are placed — Arena has no broker. Signals use closed bars; the newest bar is excluded. An LTP crossing alone does not create a trade. Prices may be delayed; position and filter rules are not fully checked. Breakout triggers need stop-triggered orders, not ordinary limit orders.';
+const IN_PROCESS_NOTE_MONITOR = 'Simple + WaveTrend only: fresh timestamped LTP crossings apply configured sizing, costs, filters, stops, targets and opposite-exit/flip rules to the persistent simulated ledger. Stale or uncertain quotes fail closed. No real orders are placed.';
+const IN_PROCESS_NOTE_LIVE = 'Live trade remains a dry-run label for the legacy JSON/GSheet preview. The separate Simple + WaveTrend Continuation ledger applies fresh LTP crossings immediately using applied settings. No broker orders are placed; stale or uncertain quotes fail closed.';
 function syncInProcessLive(){
   if (!CONTINUATION || !$('monitorLiveTrade')) return;
   const live = $('monitorLiveTrade').checked;
@@ -2159,15 +2569,85 @@ if (CONTINUATION){
   });
 }
 
-// A new browser session or enable/disable transition requires a fresh trades baseline.
-let previewTradeSession = `${Date.now()}-${Math.random()}`;
-if (CONTINUATION) for (const id of ['monitorLiveTrade', 'ordersFromTradesJson']) {
-  $(id).addEventListener('change', () => { previewTradeSession = `${Date.now()}-${Math.random()}`; });
+// Reloads retain the durable comparison baseline. Only an explicit enable/
+// disable transition requests a fresh first-scan baseline.
+const PREVIEW_TRADE_SESSION_KEY = 'continuation_preview_trade_session_v1';
+let previewTradeSession = null;
+let previewTradeBaselineReset = false;
+try { previewTradeSession = localStorage.getItem(PREVIEW_TRADE_SESSION_KEY); } catch(e){}
+if (!previewTradeSession) {
+  previewTradeSession = `${Date.now()}-${Math.random()}`;
+  try { localStorage.setItem(PREVIEW_TRADE_SESSION_KEY, previewTradeSession); } catch(e){}
 }
+if (CONTINUATION) for (const id of ['monitorLiveTrade', 'ordersFromTradesJson']) {
+  $(id).addEventListener('change', () => {
+    previewTradeSession = `${Date.now()}-${Math.random()}`;
+    previewTradeBaselineReset = true;
+    try { localStorage.setItem(PREVIEW_TRADE_SESSION_KEY, previewTradeSession); } catch(e){}
+  });
+}
+function continuationTimingDelay(from, to){
+  const start = Date.parse(from || ''), end = Date.parse(to || '');
+  if (!Number.isFinite(start) || !Number.isFinite(end)) return '—';
+  const elapsed = end - start;
+  if (elapsed < 0) return 'clock order mismatch';
+  return elapsed < 1000 ? Math.round(elapsed) + ' ms' : (elapsed / 1000).toFixed(2) + ' s';
+}
+function continuationTimingClock(value){
+  const epoch = Date.parse(value || '');
+  if (!Number.isFinite(epoch)) return '—';
+  const date = new Date(epoch);
+  return date.toLocaleTimeString([], {hour12:false}) + '.' + String(date.getMilliseconds()).padStart(3, '0');
+}
+function renderContinuationTiming(quote, jsonResult, paperResult){
+  const responseAt = quote.quote_response_at_utc || quote.quote_received_at || null;
+  const ledgerAt = quote.committed_at_utc || null;
+  const jsonAt = jsonResult && jsonResult.saved_at_utc || null;
+  const tick = paperResult && paperResult.tickTiming || {};
+  const processedAt = tick.processed_at_utc || null;
+  const fillAt = tick.fill_time_utc || null;
+  const rows = [
+    ['Yahoo source quote', quote.quote_time],
+    ['Quote response · server', responseAt],
+    [quote.duplicate ? 'Ledger · duplicate quote, no commit' : 'Ledger committed', ledgerAt],
+    ['JSON preview written', jsonAt],
+    ['Paper processed', processedAt],
+    ['Paper fill', fillAt],
+  ];
+  const body = $('continuationTimingBody');
+  let previous = null;
+  body.replaceChildren(...rows.map(([label, at]) => {
+    const tr = document.createElement('tr');
+    const delay = at && previous ? continuationTimingDelay(previous, at) : '—';
+    if (at) previous = at;
+    [label, continuationTimingClock(at), delay].forEach(value => {
+      const td = document.createElement('td'); td.textContent = value;
+      if (at && value === continuationTimingClock(at)) td.title = at;
+      tr.appendChild(td);
+    });
+    return tr;
+  }));
+  const parts = [];
+  if (responseAt && ledgerAt) parts.push('ledger ' + continuationTimingDelay(responseAt, ledgerAt));
+  else if (quote.duplicate) parts.push('duplicate quote · no ledger commit');
+  if (jsonAt) parts.push('JSON ' + continuationTimingDelay(ledgerAt || responseAt, jsonAt));
+  else parts.push('JSON not saved');
+  const paperAt = fillAt || processedAt;
+  if (paperAt) {
+    parts.push((fillAt ? 'fill ' : 'Paper process ') + continuationTimingDelay(jsonAt, paperAt));
+    parts.push('total ' + continuationTimingDelay(responseAt, paperAt));
+  } else if (paperResult?.ok) parts.push('Paper: no messages this tick');
+  else if (paperResult?.reason === 'disabled') parts.push('Paper preview off');
+  else if (paperResult?.reason === 'busy') parts.push('Paper busy · not run');
+  else if (paperResult?.error) parts.push('Paper error · ' + paperResult.error);
+  else parts.push('Paper not run');
+  $('continuationTimingSummary').textContent = 'Latest LTP timing · ' + parts.join(' · ');
+}
+
 // Save only preview messages. Never use this file as broker instructions.
-async function saveOrderPreview(data, cfg){
+async function saveOrderPreview(data, cfg, includeProcess = true){
   const live = $('monitorLiveTrade').checked;
-  const useProcess = live && $('ordersFromProcessJson').checked;
+  const useProcess = includeProcess && live && $('ordersFromProcessJson').checked;
   const useTrades = live && $('ordersFromTradesJson').checked;
   if (!useProcess && !useTrades) return false;
   const monitorOk = data.in_process && data.in_process.status === 'ok';
@@ -2191,6 +2671,7 @@ async function saveOrderPreview(data, cfg){
   const simple = cfg.strategy_mode === 'simple';
   const trades = Array.isArray(data.trades) ? data.trades : [];
   const mapTrade = t => ({key:t.key, side:t.side, entry_t:t.entry_t, exit_t:t.exit_t || null, entry_px:t.entry_px ?? null, exit_px:t.exit_px ?? null,
+    entry_kind:t.entry_kind ?? null,
     quantity: Number.isFinite(Number(t.total_qty)) && Number(t.total_qty) > 0 ? Number(t.total_qty) : null});
   const open = simple ? trades.filter(t => t.reason === 'open (estimate)').map(mapTrade) : [];
   const closed = simple ? trades.filter(t => t.reason && t.reason !== 'open (estimate)' && t.exit_t).map(mapTrade) : [];
@@ -2201,10 +2682,11 @@ async function saveOrderPreview(data, cfg){
     if (!capabilitiesResponse.ok || !capabilities.ok || capabilities.trade_preview_version !== 1)
       throw new Error('Incompatible backend: replace Arena/research_routes.py with the latest FULL file and restart Arena.');
     const response = await fetch('/research/api/continuation/order-preview', {method:'POST', headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({context:JSON.stringify(cfg), symbol:String(cfg.symbol || data.symbol || ''), process_enabled:useProcess && !!monitorOk, trades_enabled:useTrades && simple, trade_session:previewTradeSession, candidates, open_trades:open, closed_trades:closed})});
+      body:JSON.stringify({context:continuationConfigString(cfg), symbol:String(cfg.symbol || data.symbol || ''), process_enabled:useProcess && !!monitorOk, trades_enabled:useTrades && simple, trade_session:previewTradeSession, reset_trades_baseline:previewTradeBaselineReset, candidates, open_trades:open, closed_trades:closed})});
     const result = await response.json();
     if (!response.ok || !result.ok) throw new Error(result.error || 'Preview save failed');
-    return true;
+    previewTradeBaselineReset = false;
+    return result;
   } catch(e){
     $('inProcessJsonStatus').textContent += ' Preview messages not saved: ' + e.message;
     return false;
@@ -2212,18 +2694,84 @@ async function saveOrderPreview(data, cfg){
 }
 
 // Paper-only consumer: no connection to a broker and no change to backtest trades.
-let paperPreviewEnabled = false, paperPreviewBusy = false;
-function renderPaperPreview(state){
+let paperPreviewEnabled = false, paperPreviewBusy = false, paperPreviewActiveStartMode = 'new_only';
+function paperPreviewNumber(value, digits = 2){
+  const number = Number(value);
+  return value == null || !Number.isFinite(number) ? '—' : number.toLocaleString(undefined, {maximumFractionDigits:digits});
+}
+function paperPreviewTableRows(tbody, rows, emptyText, colspan){
+  tbody.replaceChildren();
+  if (!rows.length) {
+    const tr = document.createElement('tr'), td = document.createElement('td');
+    td.colSpan = colspan; td.textContent = emptyText; tr.appendChild(td); tbody.appendChild(tr); return;
+  }
+  for (const values of rows) {
+    const tr = document.createElement('tr');
+    for (const value of values) {
+      const td = document.createElement('td');
+      const cell = value && typeof value === 'object' && Object.prototype.hasOwnProperty.call(value, 'text') ? value : {text:value};
+      td.textContent = cell.text == null || cell.text === '' ? '—' : String(cell.text);
+      if (cell.className) td.className = cell.className;
+      tr.appendChild(td);
+    }
+    tbody.appendChild(tr);
+  }
+}
+function updatePaperPreviewStartModeStatus(){
+  const selected = document.querySelector('input[name="paperPreviewStartMode"]:checked')?.value || 'new_only';
+  const label = mode => mode === 'process_existing' ? 'Process existing signals' : 'Only new signals';
+  $('paperPreviewStartModeStatus').textContent = paperPreviewEnabled && selected !== paperPreviewActiveStartMode
+    ? `Selected: ${label(selected)} · running: ${label(paperPreviewActiveStartMode)} · Stop / Start to apply.`
+    : paperPreviewEnabled ? `Running start mode: ${label(paperPreviewActiveStartMode)}.`
+    : `Selected: ${label(selected)} · applies on next start.`;
+}
+function renderPaperPreview(state, syncStartMode = false){
   paperPreviewEnabled = !!state.enabled;
   $('continuationPaperPreview').checked = paperPreviewEnabled;
-  $('paperPreviewStatus').textContent = paperPreviewEnabled ? `RUNNING for ${state.symbol} · paper only · Yahoo quote time unknown` : 'STOPPED · paper position, if any, is retained.';
+  const activeStartMode = state.start_mode || 'new_only';
+  if (syncStartMode) {
+    const mode = document.querySelector(`input[name="paperPreviewStartMode"][value="${activeStartMode}"]`);
+    if (mode) mode.checked = true;
+  }
+  paperPreviewActiveStartMode = activeStartMode;
+  updatePaperPreviewStartModeStatus();
+  const summary = state.summary || {};
+  $('paperPreviewOpenCount').textContent = summary.open_positions || 0;
+  $('paperPreviewUnrealized').textContent = paperPreviewNumber(summary.unrealized_pnl || 0);
+  $('paperPreviewUnrealized').className = cls(summary.unrealized_pnl || 0);
+  $('paperPreviewRealized').textContent = paperPreviewNumber(summary.realized_pnl || 0);
+  $('paperPreviewRealized').className = cls(summary.realized_pnl || 0);
+  $('paperPreviewFilledCount').textContent = summary.filled_orders || 0;
+  $('paperPreviewOpenOrders').textContent = summary.open_orders || 0;
+  const quoteLabel = state.last_quote_time ? fmtTradeTime(state.last_quote_time) + ' IST' : 'quote time unknown';
+  $('paperPreviewStatus').textContent = paperPreviewEnabled
+    ? `RUNNING for ${state.symbol} · paper only · ${quoteLabel} · last tick processed ${state.last_tick_processed || 0}`
+    : 'STOPPED · paper position and order history, if any, are retained.';
   const p = state.position;
-  $('paperPreviewPosition').textContent = p ? `${p.symbol} · ${p.side} · quantity ${p.quantity} · simulated entry ${p.entry_price} · ${p.entry_time_utc}` : 'No open paper position.';
+  paperPreviewTableRows($('paperPreviewPositionsBody'), p ? [[
+    p.symbol, {text:p.side,className:p.side === 'BUY' ? 'buy' : 'sell'}, p.quantity,
+    paperPreviewNumber(p.entry_price, 6), fmtTradeTime(p.entry_time_utc), paperPreviewNumber(p.ltp, 6),
+    {text:paperPreviewNumber(p.unrealized_pnl),className:cls(p.unrealized_pnl || 0)},
+    {text:p.unrealized_pct == null ? '—' : paperPreviewNumber(p.unrealized_pct, 4) + '%',className:cls(p.unrealized_pnl || 0)},
+  ]] : [], 'No open paper positions.', 8);
+  paperPreviewTableRows($('paperPreviewOrdersBody'), (state.orders || []).slice(0, 100).map(o => [
+    fmtTradeTime(o.fill_time_utc || o.created_at_utc), o.symbol,
+    {text:o.side,className:o.side === 'BUY' ? 'buy' : 'sell'}, o.order_type || 'MARKET', o.quantity,
+    paperPreviewNumber(o.fill_price, 6), paperPreviewNumber(o.ltp, 6), o.status, o.outcome,
+  ]), 'No paper orders yet.', 9);
   const closed = $('paperPreviewClosed');
-  closed.replaceChildren(...(state.closed || []).map(t => { const d = document.createElement('div'); d.textContent = `${t.symbol} · ${t.side} · quantity ${t.quantity} · entry ${t.entry_price} · exit ${t.exit_price} · P&L ${t.pnl} · ${t.exit_time_utc}`; return d; }));
+  closed.replaceChildren(...(state.closed || []).map(t => {
+    const d = document.createElement('div');
+    d.textContent = `${t.symbol} · ${t.side} · qty ${t.quantity} · entry ${paperPreviewNumber(t.entry_price, 6)} at ${fmtTradeTime(t.entry_time_utc)} IST · exit ${paperPreviewNumber(t.exit_price, 6)} at ${fmtTradeTime(t.exit_time_utc)} IST · realized P&L ${paperPreviewNumber(t.pnl)}`;
+    return d;
+  }));
   if (!closed.childNodes.length) closed.textContent = 'No closed paper positions.';
   const audit = $('paperPreviewAudit');
-  audit.replaceChildren(...(state.audit || []).slice(0, 50).map(t => { const d = document.createElement('div'); d.textContent = `${t.processed_at_utc} · ${t.outcome} · ${t.id}`; return d; }));
+  audit.replaceChildren(...(state.audit || []).slice(0, 50).map(t => {
+    const d = document.createElement('div');
+    d.textContent = `${fmtTradeTime(t.processed_at_utc)} IST · ${t.outcome} · ${t.order_id || 'no order'} · ${t.id}`;
+    return d;
+  }));
   if (!audit.childNodes.length) audit.textContent = 'No processed messages.';
 }
 async function loadPaperPreview(){
@@ -2231,7 +2779,7 @@ async function loadPaperPreview(){
     const r = await fetch('/research/api/continuation/paper-preview', {cache:'no-store'});
     const data = await r.json();
     if (!r.ok || !data.ok) throw new Error(data.error || 'Update research_routes.py and restart Arena.');
-    renderPaperPreview(data.state);
+    renderPaperPreview(data.state, true);
   } catch(e) { $('paperPreviewStatus').textContent = 'Unable to load paper preview: ' + e.message; }
 }
 async function setPaperPreview(enabled){
@@ -2240,28 +2788,73 @@ async function setPaperPreview(enabled){
     $('continuationPaperPreview').checked = false;
     $('paperPreviewStatus').textContent = 'Apply Simple settings and enable Live trade and Orders from Trades block first.'; return;
   }
-  if (enabled && !confirm('Start paper-only preview for ' + continuationApplied.symbol + '? Existing JSON messages are ignored. Yahoo quotes may be stale; no broker orders.')) { $('continuationPaperPreview').checked = false; return; }
+  const startMode = document.querySelector('input[name="paperPreviewStartMode"]:checked')?.value || 'new_only';
+  const modeText = startMode === 'process_existing' ? 'Process the existing same-symbol JSON queue at the first usable LTP.' : 'Ignore the existing queue and process only newly created signals.';
+  if (enabled && !confirm('Start paper-only preview for ' + continuationApplied.symbol + '? ' + modeText + ' No broker orders.')) { $('continuationPaperPreview').checked = false; return; }
   paperPreviewBusy = true; $('continuationPaperPreview').disabled = true;
   try {
-    const r = await fetch('/research/api/continuation/paper-preview', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({operation:enabled ? 'start':'stop',symbol:continuationApplied?.symbol})});
+    const r = await fetch('/research/api/continuation/paper-preview', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({operation:enabled ? 'start':'stop',symbol:continuationApplied?.symbol,start_mode:startMode})});
     const data = await r.json(); if (!r.ok || !data.ok) throw new Error(data.error || 'Paper preview request failed');
-    renderPaperPreview(data.state);
+    renderPaperPreview(data.state, enabled);
+    await loadSelectedJson();
   } catch(e) { $('continuationPaperPreview').checked = paperPreviewEnabled; $('paperPreviewStatus').textContent = 'Paper preview error: ' + e.message; }
   finally { paperPreviewBusy = false; $('continuationPaperPreview').disabled = false; }
 }
-async function paperPreviewTick(symbol, ltp){
-  if (!paperPreviewEnabled || paperPreviewBusy || !$('monitorLiveTrade').checked || !$('ordersFromTradesJson').checked) return;
-  if (ltp == null || !Number.isFinite(Number(ltp)) || Number(ltp) <= 0) { $('paperPreviewStatus').textContent = 'Paper preview waiting: quote unavailable; messages not consumed.'; return; }
+async function resetPaperPreview(){
+  if (paperPreviewBusy) { $('paperPreviewStatus').textContent = 'Wait for the current paper-preview request before resetting.'; return; }
+  if (!confirm('Reset this JSON paper preview? This stops it and permanently clears open/closed paper positions, paper orders, processed JSON paper messages, audits, P&L and quote state. The yet-to-process JSON queue, persistent Continuation ledger and Paper Trading tab are NOT changed.')) return;
+  paperPreviewBusy = true;
+  $('paperPreviewReset').disabled = true;
+  $('continuationPaperPreview').disabled = true;
+  try {
+    const r = await fetch('/research/api/continuation/paper-preview', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({operation:'reset'})});
+    const data = await r.json();
+    if (!r.ok || !data.ok) throw new Error(data.error || 'Paper preview reset failed');
+    renderPaperPreview(data.state, true);
+    $('paperPreviewStatus').textContent = 'RESET · all JSON paper positions, orders and history cleared. Yet-to-process messages were not changed.';
+    await loadSelectedJson();
+  } catch(e) {
+    $('paperPreviewStatus').textContent = 'Paper preview reset error: ' + e.message + ' Retry reset before starting again.';
+  } finally {
+    paperPreviewBusy = false;
+    $('paperPreviewReset').disabled = false;
+    $('continuationPaperPreview').disabled = false;
+  }
+}
+async function paperPreviewTick(symbol, ltp, quote = {}){
+  if (!paperPreviewEnabled || paperPreviewBusy || !$('monitorLiveTrade').checked || !$('ordersFromTradesJson').checked)
+    return {ok:false, reason:paperPreviewBusy ? 'busy' : 'disabled'};
+  if (quote.ltp_status !== 'ok') {
+    $('paperPreviewStatus').textContent = `Paper preview waiting: ${quote.ltp_status || 'unconfirmed quote'}; messages not consumed.`;
+    return {ok:false, reason:'quote_unavailable'};
+  }
+  if (ltp == null || !Number.isFinite(Number(ltp)) || Number(ltp) <= 0) {
+    $('paperPreviewStatus').textContent = 'Paper preview waiting: quote unavailable; messages not consumed.';
+    return {ok:false, reason:'quote_unavailable'};
+  }
   paperPreviewBusy = true;
   try {
-    const r = await fetch('/research/api/continuation/paper-preview', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({operation:'tick',symbol,ltp:Number(ltp)})});
+    const r = await fetch('/research/api/continuation/paper-preview', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({operation:'tick',symbol,ltp:Number(ltp),quote_time:quote.quote_time || null,quote_received_at:quote.quote_received_at || null})});
     const data = await r.json(); if (!r.ok || !data.ok) throw new Error(data.error || 'Paper tick failed');
     renderPaperPreview(data.state);
-  } catch(e) { $('paperPreviewStatus').textContent = 'Paper preview error: ' + e.message; }
-  finally { paperPreviewBusy = false; }
+    if (data.state.last_tick_processed) await loadSelectedJson();
+    return {ok:true, state:data.state, tickTiming:data.tick_timing || {}};
+  } catch(e) {
+    $('paperPreviewStatus').textContent = 'Paper preview error: ' + e.message;
+    return {ok:false, reason:'error', error:e.message};
+  } finally { paperPreviewBusy = false; }
 }
 if (CONTINUATION) {
   $('continuationPaperPreview').addEventListener('change', e => setPaperPreview(e.target.checked));
+  $('paperPreviewReset').addEventListener('click', resetPaperPreview);
+  $('paperPreviewStartModeNew').addEventListener('change', () => {
+    $('paperPreviewStartModeHelp').textContent = 'On start: existing same-symbol messages are ignored and stay pending. Other symbols always remain pending.';
+    updatePaperPreviewStartModeStatus();
+  });
+  $('paperPreviewStartModeExisting').addEventListener('change', () => {
+    $('paperPreviewStartModeHelp').textContent = 'On start: process the existing same-symbol queue from oldest to newest at the next usable processing-tick LTP. Other symbols remain pending.';
+    updatePaperPreviewStartModeStatus();
+  });
   for (const id of ['monitorLiveTrade', 'ordersFromTradesJson']) $(id).addEventListener('change', () => {
     if (paperPreviewEnabled && (!$('monitorLiveTrade').checked || !$('ordersFromTradesJson').checked))
       $('paperPreviewStatus').textContent = 'PAUSED: enable Live trade and Trades JSON to process; the paper position remains open. Uncheck Paper trade to stop.';
@@ -2289,16 +2882,17 @@ async function refreshInProcessSnapshot(){
   }
 }
 async function resetInProcessSnapshot(){
-  if (!confirm('Clear ALL saved preview messages and their deduplication history? This does not cancel orders or change trades. The next scan may recreate messages; stop automatic recalculation first if you want them to stay cleared.')) return;
-  ++snapshotViewerGeneration;
+  if (!confirm('Clear ALL pending and processed JSON preview messages, message audits and deduplication history? Current Paper Positions, Paper Orders, closed-P&L history and the enabled/stopped preference are preserved. The next scan may create new messages.')) return;
+  ++snapshotViewerGeneration; ++processedViewerGeneration;
   const btn = $('snapshotReset'); btn.disabled = true;
-  $('snapshotViewerStatus').textContent = 'Resetting snapshot…';
+  $('snapshotViewerStatus').textContent = 'Resetting pending and processed JSON…';
   try {
     const response = await fetch('/research/api/continuation/order-preview', {method:'DELETE'});
     const data = await response.json();
     if (!response.ok || !data.ok) throw new Error(data.error || 'Reset failed');
-    $('inProcessJsonStatus').textContent = 'Preview messages cleared; raw scan snapshot was not changed. The next scan may recreate messages.';
-    await refreshInProcessSnapshot();
+    if (data.paper_state) renderPaperPreview(data.paper_state);
+    $('inProcessJsonStatus').textContent = 'Pending and processed JSON messages cleared; Paper Positions/Orders were preserved. The next scan may create new messages.';
+    await Promise.all([refreshInProcessSnapshot(), refreshProcessedOrders()]);
   } catch(e) {
     $('snapshotViewerStatus').textContent = 'Reset failed: ' + e.message;
     await refreshInProcessSnapshotAfterResetError(e.message);
@@ -2320,7 +2914,9 @@ async function refreshProcessedOrders(){
     if (generation !== processedViewerGeneration) return;
     if (!response.ok || !data.ok) throw new Error(data.error || 'Could not load processed order list.');
     view.textContent = JSON.stringify(data.data, null, 2);
-    status.textContent = 'Showing data/research/processed_order_list.json · placeholder; no broker records are added automatically.';
+    status.textContent = data.data?.schema_version === 2
+      ? 'Showing data/research/processed_order_list.json · consumed JSON paper signals with processing outcomes and hypothetical LTP fills; no broker records.'
+      : 'Showing an older processed-order placeholder. Start the updated JSON paper preview and process a signal to migrate it.';
   } catch(e){
     if (generation !== processedViewerGeneration) return;
     view.textContent = '(Processed order list unavailable.)';
@@ -2533,26 +3129,46 @@ let continuationCountdown = null;
 let continuationLtpTimer = null;
 let continuationLtpAbort = null;
 let continuationLtpGeneration = 0;
+let continuationScanGeneration = 0;
+let continuationScanAbort = null;
 function setContinuationState(text, color){
   const el = $('continuationState');
   el.textContent = text;
   el.style.color = color;
   el.style.borderColor = color;
 }
-function stopContinuation(){
-  pauseContinuationLtp('LTP poll stopped.');
+function haltContinuationBrowserWorkflows(message){
+  continuationResyncRequest = null;
+  continuationScanGeneration++;
+  if (continuationScanAbort) continuationScanAbort.abort();
+  continuationScanAbort = null;
+  pauseContinuationLtp('LTP poll stopped; in-flight results will be discarded.');
   clearTimeout(continuationTimer);
   clearInterval(continuationCountdown);
   $('continuationAuto').checked = false;
+  $('continuationLtpPoll').checked = false;
   setContinuationState('STOPPED', '#8b949e');
-  $('continuationStatus').textContent = $('run').disabled
-    ? 'Automatic refresh stopped. The current scan may still finish.'
-    : 'Automatic refresh stopped; no further scans scheduled.';
+  $('continuationStatus').textContent = message || 'Stopped. New polls are blocked and any in-flight scan/quote result will be discarded.';
   saveBtState();
+}
+function stopContinuation(){
+  haltContinuationBrowserWorkflows();
+  fetch('/research/api/continuation/stop', {
+    method:'POST', headers:{'Content-Type':'application/json'}, body:'{}', keepalive:true,
+  }).then(r => r.json()).then(d => {
+    if (!$('continuationAuto').checked && !$('continuationLtpPoll').checked) $('continuationStatus').textContent = `Stopped on server (epoch ${d.epoch ?? '—'}). Open simulated positions are retained; no further LTP state changes are allowed.`;
+  }).catch(e => {
+    if (!$('continuationAuto').checked && !$('continuationLtpPoll').checked) $('continuationStatus').textContent = 'Browser polling stopped, but server Stop could not be confirmed: ' + e.message;
+  });
 }
 function scheduleContinuation(){
   clearTimeout(continuationTimer);
   clearInterval(continuationCountdown);
+  if (CONTINUATION && $('continuationAuto').checked && continuationResetHeld(continuationApplied)) {
+    setContinuationState('RESET EMPTY · PAUSED', '#e3b341');
+    $('continuationStatus').textContent = 'Enabled preferences retained; press Scan now to leave reset hold.';
+    return;
+  }
   if (!CONTINUATION || !$('continuationAuto').checked || $('run').disabled) return;
   const seconds = Number($('continuationInterval').value);
   const deadline = Date.now() + seconds * 1000;
@@ -2572,17 +3188,35 @@ function pauseContinuationLtp(message){
   continuationLtpAbort = null;
   if (CONTINUATION) $('continuationLtpState').textContent = message;
 }
+function shouldContinuationRefreshMonitor(quote){
+  if (!CONTINUATION || !quote || quote.ltp_status !== 'ok' || $('continuationAuto').checked ||
+      !$('continuationLtpPoll').checked || $('run').disabled) return false;
+  if (quote.monitor_stale === true) return true;
+  // Duplicate responses may omit monitor_stale. Compare this response's quote
+  // with its own monitor expiry so LTP-only mode cannot remain stuck forever.
+  const expiry = Date.parse(quote.data?.in_process?.quote_expires_at || '');
+  const source = Date.parse(quote.quote_time || '');
+  return Number.isFinite(expiry) && Number.isFinite(source) && source >= expiry;
+}
 function scheduleContinuationLtp(){
   clearTimeout(continuationLtpTimer);
-  if (!CONTINUATION || !$('continuationAuto').checked || !$('continuationLtpPoll').checked) {
-    if (CONTINUATION && !$('continuationLtpPoll').checked) $('continuationLtpState').textContent = 'LTP poll off.';
-    else if (CONTINUATION && !$('continuationAuto').checked) $('continuationLtpState').textContent = 'LTP poll waiting: continuous recalculation is off.';
+  if (!CONTINUATION || !$('continuationLtpPoll').checked) {
+    if (CONTINUATION) $('continuationLtpState').textContent = 'LTP poll off.';
+    return;
+  }
+  if (continuationResetHeld(continuationApplied)) {
+    $('continuationLtpState').textContent = 'Reset hold: LTP preference is enabled but no poll runs until Scan now.';
     return;
   }
   if ($('run').disabled) { $('continuationLtpState').textContent = 'Full scan running; LTP poll waits.'; return; }
   if (!continuationApplied || !lastMonitorData || !lastMonitorCfg ||
-      JSON.stringify(lastMonitorCfg) !== JSON.stringify(continuationApplied)) {
+      !continuationConfigsEqual(lastMonitorCfg, continuationApplied)) {
     $('continuationLtpState').textContent = 'LTP poll waiting for a successful scan with applied settings.';
+    return;
+  }
+  const sources = continuationApplied.indicators || {};
+  if (continuationApplied.strategy_mode !== 'simple' || !sources.wt || sources.ce || sources.st) {
+    $('continuationLtpState').textContent = 'LTP trading requires Simple + WaveTrend only; no trade polling scheduled.';
     return;
   }
   const seconds = Number($('continuationLtpInterval').value);
@@ -2590,7 +3224,7 @@ function scheduleContinuationLtp(){
   continuationLtpTimer = setTimeout(pollContinuationLtp, seconds * 1000);
 }
 async function pollContinuationLtp(manual = false){
-  if (!CONTINUATION || (!manual && (!$('continuationAuto').checked || !$('continuationLtpPoll').checked))) return;
+  if (!CONTINUATION || (!manual && !$('continuationLtpPoll').checked)) return;
   if ($('run').disabled) {
     if (manual) $('continuationLtpState').textContent = 'Full scan running; Fetch LTP after it completes.';
     return;
@@ -2600,11 +3234,18 @@ async function pollContinuationLtp(manual = false){
     return;
   }
   const cfg = manual ? readCfg() : continuationApplied;
+  if (continuationResetHeld(continuationApplied)) {
+    $('continuationLtpState').textContent = 'Common reset hold: press Scan now before fetching/processing LTP.';
+    return;
+  }
   if (!cfg || !cfg.symbol) {
     if (manual) $('continuationLtpState').textContent = 'Set a symbol before fetching LTP.';
     return;
   }
-  if (!manual && (!lastMonitorCfg || JSON.stringify(cfg) !== JSON.stringify(lastMonitorCfg))) return;
+  if (!manual && (!lastMonitorCfg || !continuationConfigsEqual(cfg, lastMonitorCfg))) {
+    scheduleContinuationLtp();
+    return;
+  }
   if (manual) clearTimeout(continuationLtpTimer);
   const sameResultSymbol = !lastMonitorCfg || String(lastMonitorCfg.symbol || '').toUpperCase() === String(cfg.symbol).toUpperCase();
   const fetchButton = $('continuationFetchLtp');
@@ -2620,12 +3261,43 @@ async function pollContinuationLtp(manual = false){
     });
     if (response.status === 404) throw new Error('LTP endpoint unavailable: copy updated research_routes.py and restart Arena.');
     const quote = await response.json();
-    if (generation !== continuationLtpGeneration || (!manual && !$('continuationAuto').checked) || $('run').disabled) return;
+    if (generation !== continuationLtpGeneration || (!manual && !$('continuationLtpPoll').checked) || $('run').disabled) return;
     if (quote.busy) {
       $('continuationLtpState').textContent = manual ? 'Fetch skipped while a scan or quote is active.' : 'LTP poll skipped while another scan or quote is active.';
       return;
     }
-    if (!quote.ok) throw new Error('quote request failed');
+    if (quote.stopped && !quote.data) {
+      $('continuationAuto').checked = false;
+      $('continuationLtpPoll').checked = false;
+      pauseContinuationLtp('Server is stopped. Enable LTP polling or run a full scan to reactivate it.');
+      setContinuationState('STOPPED', '#8b949e');
+      saveBtState();
+      return;
+    }
+    if (quote.persistence_error) {
+      $('continuationAuto').checked = false;
+      $('continuationLtpPoll').checked = false;
+      pauseContinuationLtp('LTP trading stopped: persistent ledger save/load failed.');
+      setContinuationState('STOPPED', '#8b949e');
+      saveBtState();
+    }
+    if (!quote.ok) throw new Error(quote.error || 'quote request failed');
+    if (quote.stopped) {
+      $('continuationAuto').checked = false;
+      $('continuationLtpPoll').checked = false;
+      pauseContinuationLtp('Stopped before this quote could commit; no ledger state changed.');
+      setContinuationState('STOPPED', '#8b949e');
+      saveBtState();
+      return;
+    }
+    if (quote.data && sameResultSymbol) {
+      const priorScanAt = lastMonitorData?.continuation?.client_scan_at;
+      if (priorScanAt) quote.data.continuation.client_scan_at = priorScanAt;
+      lastMonitorData = quote.data;
+      lastMonitorCfg = quote.data.continuation?.applied_cfg || cfg;
+      renderBacktest(quote.data);
+      saveBtResult(quote.data);
+    }
     const price = Number(quote.ltp);
     const fetchedPrice = quote.ltp != null && Number.isFinite(price) && price > 0 ? price : null;
     if (sameResultSymbol) {
@@ -2634,19 +3306,39 @@ async function pollContinuationLtp(manual = false){
       if (c) { c.ltp = fetchedPrice; c.ltp_symbol = quote.ltp_symbol; c.ltp_status = quote.ltp_status; }
     }
     const scanNote = sameResultSymbol || !lastMonitorCfg ? '' : ` · last scan still uses ${lastMonitorCfg.symbol}`;
+    const processNote = quote.duplicate ? ' · duplicate ignored' : quote.reason === 'out_of_order_quote' ? ' · out-of-order quote ignored'
+      : quote.ltp_status && quote.ltp_status !== 'ok' ? ` · ${quote.ltp_status}; not applied`
+      : quote.changed ? ' · simulated trade state committed' : quote.processed ? ' · fresh quote applied' : '';
+    const sourceNote = quote.quote_time ? ` · source ${quote.quote_time}` : ' · source time unknown';
     const text = fetchedPrice == null ? `Unavailable${quote.ltp_symbol ? ' for ' + quote.ltp_symbol : ''}; ${manual ? 'manual fetch' : 'last poll'} returned no usable quote${scanNote}.`
-      : `${fetchedPrice}${quote.ltp_symbol ? ' · ' + quote.ltp_symbol : ''} · ${manual ? 'fetched' : 'polled'} ${new Date().toLocaleTimeString()} (device time); quote time unknown${scanNote}`;
+      : `${fetchedPrice}${quote.ltp_symbol ? ' · ' + quote.ltp_symbol : ''} · ${manual ? 'fetched' : 'polled'} ${new Date().toLocaleTimeString()} (device time)${sourceNote}${processNote}${scanNote}`;
     $('continuationQuoteStatus').textContent = text;
-    $('continuationQuoteStatus').style.color = fetchedPrice == null ? 'var(--bad)' : 'var(--muted)';
+    $('continuationQuoteStatus').style.color = (fetchedPrice == null || (quote.ltp_status && quote.ltp_status !== 'ok') || quote.reason === 'out_of_order_quote') ? 'var(--bad)' : 'var(--muted)';
     if (sameResultSymbol && lastMonitorData && lastMonitorCfg) {
       updateInProcess(lastMonitorData, lastMonitorCfg, true);
       updateOrderActions(lastMonitorData, lastMonitorCfg, true);
-      await paperPreviewTick(lastMonitorCfg.symbol, lastMonitorData.continuation?.ltp);
+      // quote.data.trades is the committed persistent ledger view. Save its
+      // changes now; do not wait for the next recalculated full scan.
+      const previewResult = await saveOrderPreview(lastMonitorData, lastMonitorCfg, false);
+      if (generation !== continuationLtpGeneration || $('run').disabled) return;
+      let paperResult = null;
+      if (previewResult) {
+        refreshInProcessSnapshot();
+        if (quote.changed) $('inProcessJsonStatus').textContent = `Committed LTP trade change sent to Trades JSON preview at ${new Date().toLocaleTimeString()} · no full scan wait.`;
+        paperResult = await paperPreviewTick(lastMonitorCfg.symbol, lastMonitorData.continuation?.ltp, quote);
+      }
+      renderContinuationTiming(quote, previewResult, paperResult);
       renderTrades(_lastTradesData, lastMonitorCfg.strategy_mode || 'simple');
       renderEvents(_lastEventsData);
     }
+    if (shouldContinuationRefreshMonitor(quote)) {
+      $('continuationLtpState').textContent = 'New strategy bar reached; refreshing closed-bar WT signals before further LTP signal actions…';
+      $('continuationStatus').textContent = 'LTP ONLY · required closed-bar refresh running; recurring timer scans remain off.';
+      runBacktest();
+      return;
+    }
   } catch(e){
-    if (generation !== continuationLtpGeneration || (!manual && !$('continuationAuto').checked)) return;
+    if (generation !== continuationLtpGeneration || (!manual && !$('continuationLtpPoll').checked)) return;
     if (sameResultSymbol) {
       continuationQuote = null;
       if (lastMonitorData?.continuation) lastMonitorData.continuation.ltp = null;
@@ -2675,7 +3367,16 @@ async function pollContinuationLtp(manual = false){
 if (CONTINUATION) {
   $('continuationFetchLtp').addEventListener('click', () => pollContinuationLtp(true));
   $('continuationLtpPoll').addEventListener('change', () => {
-    pauseContinuationLtp('LTP poll changed.'); scheduleContinuationLtp();
+    pauseContinuationLtp('LTP poll changed.');
+    if ($('continuationLtpPoll').checked) {
+      // LTP-only mode needs one active applied scan context, not recurring scans.
+      clearContinuationResetHold();
+      if (!$('continuationAuto').checked && !$('run').disabled) runBacktest();
+      else scheduleContinuationLtp();
+    } else {
+      scheduleContinuationLtp();
+      if (!$('continuationAuto').checked) stopContinuation();
+    }
   });
   $('continuationLtpInterval').addEventListener('change', () => {
     pauseContinuationLtp('LTP interval changed.'); scheduleContinuationLtp();
@@ -2685,11 +3386,33 @@ if (CONTINUATION) {
     clearTimeout(continuationTimer);
     clearInterval(continuationCountdown);
     if ($('continuationAuto').checked) {
+      clearContinuationResetHold();
       if (!$('run').disabled) runBacktest();
       else { setContinuationState('SCANNING', '#58a6ff'); $('continuationStatus').textContent = 'Scanning; automatic refresh will continue afterwards.'; }
+    } else if ($('continuationLtpPoll').checked) {
+      if (!$('run').disabled) setContinuationState('LTP ONLY', '#3fb950');
+      $('continuationStatus').textContent = 'Recurring timer scans are off; LTP polls and required closed-bar refreshes remain enabled.';
+      scheduleContinuationLtp();
+      saveBtState();
     } else stopContinuation();
   });
   $('continuationInterval').addEventListener('change', scheduleContinuation);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible' || !$('continuationLtpPoll').checked ||
+        continuationResetHeld(continuationApplied)) return;
+    if ($('run').disabled) {
+      $('continuationLtpState').textContent = 'Tab visible; LTP polling resumes after the active full scan.';
+      return;
+    }
+    if (continuationLtpAbort) {
+      $('continuationLtpState').textContent = 'Tab visible; the existing LTP request is still running.';
+      return;
+    }
+    if (!continuationApplied || !lastMonitorData || !lastMonitorCfg) return;
+    clearTimeout(continuationLtpTimer);
+    $('continuationLtpState').textContent = 'Tab visible; refreshing LTP now instead of waiting for a throttled timer.';
+    pollContinuationLtp();
+  });
 }
 
 
@@ -3121,9 +3844,8 @@ function renderBatchSummary(){
 /* ============================ WT ANALYTICS ============================ */
 function renderWTAnalytics(trades) {
   const wrap = $('wtAnalyticsWrap');
-  // Preserve the viewer and its listeners when rebuilding the analytics.
-  const snapshotSection = CONTINUATION ? $('snapshotViewerSection') : null;
-  if (snapshotSection) wrap.after(snapshotSection);
+  // Analytics rebuilds stay inside their own container. Never move the JSON
+  // viewer between the Final Verdict heading and its table.
   if (!trades || !trades.length) {
     wrap.innerHTML = '';
     return;
@@ -3255,7 +3977,6 @@ function renderWTAnalytics(trades) {
 
   html += `</tbody></table></div>`;
   wrap.innerHTML = html;
-  if (snapshotSection) $('wtFinalVerdict').after(snapshotSection);
 }
 
 let rz;
@@ -3398,6 +4119,8 @@ if (!CONTINUATION) autoFno();
 else $('cfg_fno_mode').dispatchEvent(new Event('change'));
 renderBtPresetList();
 if (CONTINUATION) {
+  initContinuationLedgerDisclosure();
+  initContinuationPaperPreviewDisclosure();
   $('continuationPaperPreview').checked = false;
   loadPaperPreview();
   try { continuationApplied = JSON.parse(localStorage.getItem(CONTINUATION_APPLIED_KEY) || 'null'); } catch(e) { continuationApplied = null; }
@@ -3430,12 +4153,18 @@ if (activeBatch) {
     const local = tryRestoreBtResult();
     if (!local && !CONTINUATION) await tryFetchServerLastBacktest();
     if (CONTINUATION) {
+      await tryRestoreContinuationLedger();
       if ($('continuationSound').checked) {
         $('continuationUnlockSound').hidden = false;
         $('continuationSoundStatus').textContent = 'Click Enable sound in browser after refresh.';
       }
-      if ($('continuationAuto').checked) runBacktest();
-      else scheduleContinuationLtp();
+      const resetHeld = continuationResetHeld(continuationApplied);
+      if (($('continuationAuto').checked || $('continuationLtpPoll').checked) && !resetHeld) runBacktest();
+      else if (resetHeld) {
+        setContinuationState('RESET EMPTY · PAUSED', '#e3b341');
+        $('continuationStatus').textContent = 'Enabled preferences retained; press Scan now to leave reset hold.';
+        $('continuationLtpState').textContent = 'Reset hold: no LTP poll until Scan now.';
+      } else scheduleContinuationLtp();
     }
   })();
 }

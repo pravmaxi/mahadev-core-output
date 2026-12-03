@@ -1,0 +1,308 @@
+[
+  {
+    "id": "CTSH_1m_BUY_2026-12-02 21:59:00",
+    "symbol": "CTSH",
+    "tf": "1m",
+    "side": "BUY",
+    "signal_level": 63.38999938964844,
+    "signal_time": "2026-12-02 21:59:00",
+    "executed_time": "2026-12-02 21:59:56.695434+05:30"
+  },
+  {
+    "id": "MA_1m_BUY_2026-12-02 21:58:00",
+    "symbol": "MA",
+    "tf": "1m",
+    "side": "BUY",
+    "signal_level": 675.11,
+    "signal_time": "2026-12-02 21:58:00",
+    "executed_time": "2026-12-02 22:00:06.850528+05:30"
+  },
+  {
+    "id": "V_1m_BUY_2026-12-02 21:59:00",
+    "symbol": "V",
+    "tf": "1m",
+    "side": "BUY",
+    "signal_level": 432.5299987792969,
+    "signal_time": "2026-12-02 21:59:00",
+    "executed_time": "2026-12-02 22:00:19.636564+05:30"
+  },
+  {
+    "id": "IWM_1m_BUY_2026-12-02 21:59:00",
+    "symbol": "IWM",
+    "tf": "1m",
+    "side": "BUY",
+    "signal_level": 276.6300048828125,
+    "signal_time": "2026-12-02 21:59:00",
+    "executed_time": "2026-12-02 22:00:24.225679+05:30"
+  },
+  {
+    "id": "META_1m_BUY_2026-12-02 21:59:00",
+    "symbol": "META",
+    "tf": "1m",
+    "side": "BUY",
+    "signal_level": 641.65,
+    "signal_time": "2026-12-02 21:59:00",
+    "executed_time": "2026-12-02 22:00:55.371847+05:30"
+  },
+  {
+    "id": "TSLA_1m_BUY_2026-12-02 21:59:00",
+    "symbol": "TSLA",
+    "tf": "1m",
+    "side": "BUY",
+    "signal_level": 422.94,
+    "signal_time": "2026-12-02 21:59:00",
+    "executed_time": "2026-12-02 22:01:03.385473+05:30"
+  },
+  {
+    "id": "NFLX_1m_BUY_2026-12-02 21:59:00",
+    "symbol": "NFLX",
+    "tf": "1m",
+    "side": "BUY",
+    "signal_level": 60.01,
+    "signal_time": "2026-12-02 21:59:00",
+    "executed_time": "2026-12-02 22:01:09.078866+05:30"
+  },
+  {
+    "id": "LLY_1m_SELL_2026-12-02 22:04:00",
+    "symbol": "LLY",
+    "tf": "1m",
+    "side": "SELL",
+    "signal_level": 1419.15,
+    "signal_time": "2026-12-02 22:04:00",
+    "executed_time": "2026-12-02 22:05:39.899804+05:30"
+  },
+  {
+    "id": "NVDA_1m_BUY_2026-12-02 22:04:00",
+    "symbol": "NVDA",
+    "tf": "1m",
+    "side": "BUY",
+    "signal_level": 151.6,
+    "signal_time": "2026-12-02 22:04:00",
+    "executed_time": "2026-12-02 22:05:44.513318+05:30"
+  },
+  {
+    "id": "UNH_1m_SELL_2026-12-02 22:02:00",
+    "symbol": "UNH",
+    "tf": "1m",
+    "side": "SELL",
+    "signal_level": 357.73,
+    "signal_time": "2026-12-02 22:02:00",
+    "executed_time": "2026-12-02 22:05:52.564394+05:30"
+  },
+  {
+    "id": "AMD_1m_SELL_2026-12-02 22:08:00",
+    "symbol": "AMD",
+    "tf": "1m",
+    "side": "SELL",
+    "signal_level": 456.16,
+    "signal_time": "2026-12-02 22:08:00",
+    "executed_time": "2026-12-02 22:10:10.215162+05:30"
+  },
+  {
+    "id": "AMZN_1m_BUY_2026-12-02 22:09:00",
+    "symbol": "AMZN",
+    "tf": "1m",
+    "side": "BUY",
+    "signal_level": 261.9,
+    "signal_time": "2026-12-02 22:09:00",
+    "executed_time": "2026-12-02 22:10:13.717558+05:30"
+  },
+  {
+    "id": "GOOGL_1m_SELL_2026-12-02 22:07:00",
+    "symbol": "GOOGL",
+    "tf": "1m",
+    "side": "SELL",
+    "signal_level": 292.61,
+    "signal_time": "2026-12-02 22:07:00",
+    "executed_time": "2026-12-02 22:10:18.981878+05:30"
+  },
+  {
+    "id": "KO_1m_BUY_2026-12-02 22:06:00",
+    "symbol": "KO",
+    "tf": "1m",
+    "side": "BUY",
+    "signal_level": 95.47,
+    "signal_time": "2026-12-02 22:06:00",
+    "executed_time": "2026-12-02 22:10:24.576345+05:30"
+  },
+  {
+    "id": "PG_1m_SELL_2026-12-02 22:08:00",
+    "symbol": "PG",
+    "tf": "1m",
+    "side": "SELL",
+    "signal_level": 173.7,
+    "signal_time": "2026-12-02 22:08:00",
+    "executed_time": "2026-12-02 22:10:33.618937+05:30"
+  },
+  {
+    "id": "UNH_1m_BUY_2026-12-02 22:08:00",
+    "symbol": "UNH",
+    "tf": "1m",
+    "side": "BUY",
+    "signal_level": 358.4,
+    "signal_time": "2026-12-02 22:08:00",
+    "executed_time": "2026-12-02 22:10:39.218653+05:30"
+  },
+  {
+    "id": "GOOGL_1m_BUY_2026-12-02 22:12:00",
+    "symbol": "GOOGL",
+    "tf": "1m",
+    "side": "BUY",
+    "signal_level": 293.25,
+    "signal_time": "2026-12-02 22:12:00",
+    "executed_time": "2026-12-02 22:15:06.277781+05:30"
+  },
+  {
+    "id": "TSM_1m_BUY_2026-12-02 22:14:00",
+    "symbol": "TSM",
+    "tf": "1m",
+    "side": "BUY",
+    "signal_level": 370.45001220703125,
+    "signal_time": "2026-12-02 22:14:00",
+    "executed_time": "2026-12-02 22:15:25.859519+05:30"
+  },
+  {
+    "id": "COST_1m_BUY_2026-12-02 22:18:00",
+    "symbol": "COST",
+    "tf": "1m",
+    "side": "BUY",
+    "signal_level": 1089.69,
+    "signal_time": "2026-12-02 22:18:00",
+    "executed_time": "2026-12-02 22:19:54.344656+05:30"
+  },
+  {
+    "id": "PEP_1m_BUY_2026-12-02 22:18:00",
+    "symbol": "PEP",
+    "tf": "1m",
+    "side": "BUY",
+    "signal_level": 143.13,
+    "signal_time": "2026-12-02 22:18:00",
+    "executed_time": "2026-12-02 22:20:10.364929+05:30"
+  },
+  {
+    "id": "TSLA_1m_SELL_2026-12-02 22:18:00",
+    "symbol": "TSLA",
+    "tf": "1m",
+    "side": "SELL",
+    "signal_level": 422.25,
+    "signal_time": "2026-12-02 22:18:00",
+    "executed_time": "2026-12-02 22:20:14.964939+05:30"
+  },
+  {
+    "id": "V_1m_SELL_2026-12-02 22:19:00+05:30_exit_Opp Signal",
+    "symbol": "V",
+    "tf": "1m",
+    "side": "SELL",
+    "signal_level": 431.94000244140625,
+    "signal_time": "2026-12-02 22:19:00+05:30",
+    "executed_time": "2026-12-02 22:20:18.636736+05:30"
+  },
+  {
+    "id": "V_1m_SELL_2026-12-02 22:19:00",
+    "symbol": "V",
+    "tf": "1m",
+    "side": "SELL",
+    "signal_level": 431.94000244140625,
+    "signal_time": "2026-12-02 22:19:00",
+    "executed_time": "2026-12-02 22:20:18.637932+05:30"
+  },
+  {
+    "id": "AAPL_1m_BUY_2026-12-02 22:22:00",
+    "symbol": "AAPL",
+    "tf": "1m",
+    "side": "BUY",
+    "signal_level": 351.43,
+    "signal_time": "2026-12-02 22:22:00",
+    "executed_time": "2026-12-02 22:24:40.233315+05:30"
+  },
+  {
+    "id": "HD_1m_BUY_2026-12-02 22:23:00",
+    "symbol": "HD",
+    "tf": "1m",
+    "side": "BUY",
+    "signal_level": 357.47,
+    "signal_time": "2026-12-02 22:23:00",
+    "executed_time": "2026-12-02 22:24:48.277935+05:30"
+  },
+  {
+    "id": "KO_1m_SELL_2026-12-02 22:24:00",
+    "symbol": "KO",
+    "tf": "1m",
+    "side": "SELL",
+    "signal_level": 95.42030334472656,
+    "signal_time": "2026-12-02 22:24:00",
+    "executed_time": "2026-12-02 22:24:52.909229+05:30"
+  },
+  {
+    "id": "SHEL_1m_BUY_2026-12-02 22:23:00",
+    "symbol": "SHEL",
+    "tf": "1m",
+    "side": "BUY",
+    "signal_level": 99.46,
+    "signal_time": "2026-12-02 22:23:00",
+    "executed_time": "2026-12-02 22:25:03.383432+05:30"
+  },
+  {
+    "id": "COST_1m_SELL_2026-12-02 22:29:00+05:30_exit_Opp Signal",
+    "symbol": "COST",
+    "tf": "1m",
+    "side": "SELL",
+    "signal_level": 1088.989990234375,
+    "signal_time": "2026-12-02 22:29:00+05:30",
+    "executed_time": "2026-12-02 22:29:34.219527+05:30"
+  },
+  {
+    "id": "COST_1m_SELL_2026-12-02 22:29:00",
+    "symbol": "COST",
+    "tf": "1m",
+    "side": "SELL",
+    "signal_level": 1088.989990234375,
+    "signal_time": "2026-12-02 22:29:00",
+    "executed_time": "2026-12-02 22:29:34.220928+05:30"
+  },
+  {
+    "id": "HD_1m_SELL_2026-12-02 22:26:00",
+    "symbol": "HD",
+    "tf": "1m",
+    "side": "SELL",
+    "signal_level": 357.0,
+    "signal_time": "2026-12-02 22:26:00",
+    "executed_time": "2026-12-02 22:29:37.810560+05:30"
+  },
+  {
+    "id": "MSFT_1m_SELL_2026-12-02 22:29:00",
+    "symbol": "MSFT",
+    "tf": "1m",
+    "side": "SELL",
+    "signal_level": 471.7850036621094,
+    "signal_time": "2026-12-02 22:29:00",
+    "executed_time": "2026-12-02 22:29:48.143627+05:30"
+  },
+  {
+    "id": "SPY_1m_BUY_2026-12-02 22:28:00",
+    "symbol": "SPY",
+    "tf": "1m",
+    "side": "BUY",
+    "signal_level": 739.29,
+    "signal_time": "2026-12-02 22:28:00",
+    "executed_time": "2026-12-02 22:29:54.126810+05:30"
+  },
+  {
+    "id": "TSLA_1m_BUY_2026-12-02 22:28:00",
+    "symbol": "TSLA",
+    "tf": "1m",
+    "side": "BUY",
+    "signal_level": 423.33,
+    "signal_time": "2026-12-02 22:28:00",
+    "executed_time": "2026-12-02 22:29:55.281090+05:30"
+  },
+  {
+    "id": "AAPL_1m_SELL_2026-12-02 22:33:00",
+    "symbol": "AAPL",
+    "tf": "1m",
+    "side": "SELL",
+    "signal_level": 350.87,
+    "signal_time": "2026-12-02 22:33:00",
+    "executed_time": "2026-12-02 22:34:16.594927+05:30"
+  }
+]

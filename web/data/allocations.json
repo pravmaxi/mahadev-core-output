@@ -1,8 +1,188 @@
 [
   {
-    "sym": "AARTIIND.NS",
-    "amt": 42016,
-    "tf": "5m",
-    "exch": "NSE"
+    "sym": "AMD",
+    "amt": 161290,
+    "tf": "1m",
+    "exch": "US"
+  },
+  {
+    "sym": "AAPL",
+    "amt": 161290,
+    "tf": "1m",
+    "exch": "US"
+  },
+  {
+    "sym": "ABBV",
+    "amt": 161290,
+    "tf": "1m",
+    "exch": "US"
+  },
+  {
+    "sym": "AMZN",
+    "amt": 161290,
+    "tf": "1m",
+    "exch": "US"
+  },
+  {
+    "sym": "AVGO",
+    "amt": 161290,
+    "tf": "1m",
+    "exch": "US"
+  },
+  {
+    "sym": "COST",
+    "amt": 161290,
+    "tf": "1m",
+    "exch": "US"
+  },
+  {
+    "sym": "CTSH",
+    "amt": 161290,
+    "tf": "1m",
+    "exch": "US"
+  },
+  {
+    "sym": "GOOGL",
+    "amt": 161290,
+    "tf": "1m",
+    "exch": "US"
+  },
+  {
+    "sym": "HD",
+    "amt": 161290,
+    "tf": "1m",
+    "exch": "US"
+  },
+  {
+    "sym": "INTC",
+    "amt": 161290,
+    "tf": "1m",
+    "exch": "US"
+  },
+  {
+    "sym": "JNJ",
+    "amt": 161290,
+    "tf": "1m",
+    "exch": "US"
+  },
+  {
+    "sym": "JPM",
+    "amt": 161290,
+    "tf": "1m",
+    "exch": "US"
+  },
+  {
+    "sym": "KO",
+    "amt": 161290,
+    "tf": "1m",
+    "exch": "US"
+  },
+  {
+    "sym": "LEVI",
+    "amt": 161290,
+    "tf": "1m",
+    "exch": "US"
+  },
+  {
+    "sym": "LLY",
+    "amt": 161290,
+    "tf": "1m",
+    "exch": "US"
+  },
+  {
+    "sym": "MA",
+    "amt": 161290,
+    "tf": "1m",
+    "exch": "US"
+  },
+  {
+    "sym": "META",
+    "amt": 161290,
+    "tf": "1m",
+    "exch": "US"
+  },
+  {
+    "sym": "MSFT",
+    "amt": 161290,
+    "tf": "1m",
+    "exch": "US"
+  },
+  {
+    "sym": "NVDA",
+    "amt": 161290,
+    "tf": "1m",
+    "exch": "US"
+  },
+  {
+    "sym": "PEP",
+    "amt": 161290,
+    "tf": "1m",
+    "exch": "US"
+  },
+  {
+    "sym": "PG",
+    "amt": 161290,
+    "tf": "1m",
+    "exch": "US"
+  },
+  {
+    "sym": "SHEL",
+    "amt": 161290,
+    "tf": "1m",
+    "exch": "US"
+  },
+  {
+    "sym": "SPY",
+    "amt": 161290,
+    "tf": "1m",
+    "exch": "US"
+  },
+  {
+    "sym": "TSLA",
+    "amt": 161290,
+    "tf": "1m",
+    "exch": "US"
+  },
+  {
+    "sym": "TSM",
+    "amt": 161290,
+    "tf": "1m",
+    "exch": "US"
+  },
+  {
+    "sym": "UNH",
+    "amt": 161290,
+    "tf": "1m",
+    "exch": "US"
+  },
+  {
+    "sym": "V",
+    "amt": 161290,
+    "tf": "1m",
+    "exch": "US"
+  },
+  {
+    "sym": "IBM",
+    "amt": 161290,
+    "tf": "1m",
+    "exch": "US"
+  },
+  {
+    "sym": "NFLX",
+    "amt": 161290,
+    "tf": "1m",
+    "exch": "US"
+  },
+  {
+    "sym": "QQQ",
+    "amt": 161290,
+    "tf": "1m",
+    "exch": "US"
+  },
+  {
+    "sym": "IWM",
+    "amt": 161290,
+    "tf": "1m",
+    "exch": "US"
   }
 ]

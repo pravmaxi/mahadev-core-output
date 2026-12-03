@@ -4,6 +4,7 @@ Handles MultiIndex columns from yfinance robustly.
 """
 import time
 import threading
+import math
 import yfinance as yf
 import pandas as pd
 
@@ -342,6 +343,70 @@ def get_live_ltp(symbols, preserve_precision=False):
     got = sum(1 for v in out.values() if v is not None)
     print(f"💡 LTP resolved {got}/{len(symbols)}")
     return out
+
+
+def get_live_quote(symbol, volume_start=None, preserve_precision=False):
+    """Return a timestamped 1m quote, optionally with forming-bar volume.
+
+    ``get_live_ltp`` intentionally remains unchanged for Paper/Live. This
+    Continuation-only wrapper never presents an untimestamped fallback as a
+    tradable tick: the caller can display it, but must fail closed. When
+    ``volume_start`` is supplied, ``volume_complete`` says whether the 1m data
+    actually covers the whole forming strategy bar; partial volume is not
+    silently accepted for the volume confirmation filter.
+    """
+    try:
+        df = _yf_download(symbol, period="5d" if volume_start else "1d", interval="1m",
+                          progress=False, auto_adjust=False, threads=False, timeout=15)
+        if df is None or df.empty:
+            raise ValueError("empty 1m frame")
+        flat = _flatten(df.copy())
+        if "Close" not in flat.columns:
+            raise ValueError("1m frame has no Close")
+        valid = flat.loc[flat["Close"].notna()].copy()
+        if valid.empty:
+            raise ValueError("1m frame has no usable close")
+        index = valid.index
+        last_t = index[-1]
+        price = float(valid["Close"].iloc[-1])
+        if not math.isfinite(price) or price <= 0:
+            raise ValueError("invalid 1m close")
+        result = {
+            "ltp": price if preserve_precision else round(price, 2),
+            "quote_time": last_t.isoformat(),
+            "quote_source": "1m",
+            "bar_volume": None,
+            "volume_complete": None,
+        }
+        if volume_start:
+            start = pd.Timestamp(volume_start)
+            end = pd.Timestamp(last_t)
+            if start.tzinfo is None and end.tzinfo is not None:
+                start = start.tz_localize(end.tzinfo)
+            elif start.tzinfo is not None and end.tzinfo is None:
+                start = start.tz_convert(None)
+            else:
+                start = start.tz_convert(end.tzinfo) if end.tzinfo is not None else start
+            selected = valid.loc[(index >= start) & (index <= end)]
+            # A bar beginning exactly at the strategy bar's start proves that
+            # this is complete aggregate volume, not just the latest 1m slice.
+            complete = bool(len(selected) and any(abs((pd.Timestamp(t) - start).total_seconds()) < 1 for t in selected.index))
+            if "Volume" in selected.columns and len(selected) and not selected["Volume"].isna().any():
+                result["bar_volume"] = float(selected["Volume"].sum())
+            result["volume_complete"] = complete
+        return result
+    except Exception as exc:
+        print("⚠️ Continuation timestamped quote failed for %s: %s" % (symbol, exc))
+
+    # Display-only fallback. Its source timestamp is deliberately unknown.
+    try:
+        raw = get_live_ltp([symbol], preserve_precision=preserve_precision).get(symbol)
+        return {"ltp": raw, "quote_time": None, "quote_source": "fallback_unknown_time",
+                "bar_volume": None, "volume_complete": False}
+    except Exception as exc:
+        print("⚠️ Continuation fallback quote failed for %s: %s" % (symbol, exc))
+        return {"ltp": None, "quote_time": None, "quote_source": "unavailable",
+                "bar_volume": None, "volume_complete": False}
 
 
 # ── self-test ──────────────────────────────────────────────────────────────
