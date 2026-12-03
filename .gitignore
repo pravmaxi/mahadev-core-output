@@ -1,1 +1,3 @@
 Json/automation-project-429417-c51140fdff86.json
+# Ignore macOS Finder metadata
+.DS_Store
