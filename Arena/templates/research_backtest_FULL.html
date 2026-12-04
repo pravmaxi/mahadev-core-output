@@ -90,6 +90,7 @@
       <span id="continuationSymbolVisibility" role="status" aria-live="polite" class="mut" style="font-size:11px"></span>
       <span id="continuationSymbolEditing" class="mut" style="font-size:11px;display:none">
         · editing <b id="continuationSymbolEditingName"></b> in the left panel
+        <button type="button" id="continuationPanelJump" class="pillBtn" style="padding:1px 7px;font-size:11px" hidden>↑ Change it in the left settings panel</button>
         <button type="button" id="continuationSymbolEditingDone" class="pillBtn" style="padding:1px 7px;font-size:11px">✓ Done</button>
       </span>
       <span style="flex:1"></span>
@@ -401,11 +402,12 @@
 
     <div class="setHead" style="margin-top:14px">Position sizing</div>
     <label class="chk"><input type="radio" name="pos_mode" value="fixed" checked> Fixed ₹ per trade</label>
+    <div class="numRow" id="cfg_amount_row"><span>Fixed ₹ amount</span><input type="number" id="cfg_amount" value="5000" step="500"></div>
     <label class="chk"><input type="radio" name="pos_mode" value="qty"> Fixed quantity</label>
+    <div class="numRow" id="cfg_qty_row"><span>Quantity</span><input type="number" id="cfg_qty" value="1" step="1"></div>
     <label class="chk"><input type="radio" name="pos_mode" value="pct"> % of capital</label>
-    <div class="numRow"><span>Fixed ₹ amount</span><input type="number" id="cfg_amount" value="5000" step="500"></div>
-    <div class="numRow"><span>Quantity</span><input type="number" id="cfg_qty" value="1" step="1"></div>
-    <div class="numRow"><span>Position %</span><input type="number" id="cfg_position" value="100" step="5"></div>
+    <div class="numRow" id="cfg_position_row"><span>Position %</span><input type="number" id="cfg_position" value="100" step="5"></div>
+    <div id="cfg_qty_effective" style="color:var(--muted);font-size:11px;margin-top:4px"></div>
 
     <div class="setHead" style="margin-top:14px">Candle source</div>
     <label class="chk"><input type="radio" name="candle_src" value="ha" checked> Heikin Ashi</label>
@@ -2406,6 +2408,13 @@ async function runBacktest(){
 function updateAppliedStatus(){
   if (!CONTINUATION || continuationBooting) return;
   const el = $('continuationAppliedStatus');
+  // While a symbol is loaded in the panel this line describes that symbol, not
+  // the shared config, so the shared dirty check must not replace it.
+  if (continuationSettingsSymbol) {
+    if (continuationSettingsBanner) { el.textContent = continuationSettingsBanner.text; el.style.color = continuationSettingsBanner.color; }
+    else continuationUpdateSettingsBanner();
+    return;
+  }
   if (!continuationApplied) { el.textContent = 'Settings not yet applied; first scan applies current values.'; return; }
   try {
     const dirty = !continuationConfigsEqual(readCfg(), continuationApplied);
@@ -4752,6 +4761,15 @@ function initContinuationSymbolControls(){
   try { symbolWorkspaceCollapsed = localStorage.getItem(CONTINUATION_SYMBOL_WORKSPACE_KEY) === '1'; } catch(e){}
   continuationSetSymbolWorkspaceCollapsed(symbolWorkspaceCollapsed, false);
   $('continuationToggleSymbols').addEventListener('click', continuationToggleSymbolWorkspace);
+  // Keep the sizing readout honest as the user edits, and refresh the banner
+  // once the sticky status line has been updated by the global input handler.
+  for (const id of ['cfg_qty', 'cfg_amount', 'cfg_position']) {
+    $(id).addEventListener('input', continuationSyncSizingInputs);
+    $(id).addEventListener('change', continuationSyncSizingInputs);
+  }
+  document.querySelectorAll('input[name="pos_mode"]').forEach(el => {
+    el.addEventListener('change', continuationSyncSizingInputs);
+  });
   $('continuationApplyCommon').addEventListener('click', continuationApplyCommonToAll);
   $('continuationAddSymbol').addEventListener('click', () => continuationAddSymbolValue($('symbol').value));
   $('symbol').addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); continuationAddSymbolValue($('symbol').value); } });
@@ -4759,6 +4777,10 @@ function initContinuationSymbolControls(){
   $('continuationUnlockAll').addEventListener('click', () => { continuationSymbolRows.forEach(row => row.locked = false); continuationSaveSymbolDraft(); continuationSymbolsChanged(); });
   $('continuationRemoveUnlocked').addEventListener('click', () => { continuationSymbolRows = continuationSymbolRows.filter(row => row.locked); continuationSaveSymbolDraft(); continuationSymbolsChanged(); });
   $('continuationSaveSymbols').addEventListener('click', continuationSaveLockedSymbols);
+  $('continuationPanelJump').addEventListener('click', () => {
+    try { $('cfg_qty_row')?.scrollIntoView?.({behavior:'smooth', block:'center'}); } catch(e){}
+    const el = $('cfg_qty'); if (el) { el.focus(); el.select?.(); }
+  });
   $('continuationSymbolEditingDone').addEventListener('click', () => {
     continuationCloseSymbolPanel(true);
     continuationSymbolSaveFeedback('Left per-symbol editing; the panel shows the shared settings again.');
@@ -4798,6 +4820,12 @@ const CONTINUATION_ROW_OVERRIDE_KEYS = [
   'trailing_tighten_enabled','trailing_tighten_at','trailing_tighten_step',
   'vol_filter_enabled','vol_mult','vol_lookback','rsi_period',
   'allow_already_triggered','already_triggered_max_pct',
+  // Everything the server accepts must be reachable here, otherwise an edit the
+  // panel shows is silently dropped because the diff never carries the key.
+  'recovery_enabled','recovery_cumulative','recovery_buffer_amount',
+  'recovery_trail_enabled','recovery_trail_premium','recovery_trail_step',
+  'wt_filter_enabled','wt_buy_max','wt_sell_min',
+  'htf_filter_enabled','rsi_filter_enabled','indicators','params','wt_pending_rule','heikin_ashi',
 ];
 function continuationRowOverrides(row){
   return row && row.overrides && typeof row.overrides === 'object' ? row.overrides : {};
@@ -4812,6 +4840,33 @@ function continuationSetRowOverride(symbol, key, value){
   continuationSaveSymbolDraft();
   return true;
 }
+// The panel has three sizing radios but only one of them is in force, so the
+// inputs for the modes that are switched off must not look editable. Showing
+// the effective quantity as well makes it obvious that a Fixed ₹ amount wins
+// over the Quantity box.
+function continuationSyncSizingInputs(){
+  if (!document || !$('cfg_qty_row')) return;
+  const modeEl = document.querySelector('input[name="pos_mode"]:checked');
+  const mode = modeEl ? modeEl.value : 'fixed';
+  const dim = (id, on) => { const el = $(id); if (el) { el.style.opacity = on ? '1' : '0.45'; } };
+  dim('cfg_amount_row', mode === 'fixed'); dim('cfg_qty_row', mode === 'qty'); dim('cfg_position_row', mode === 'pct');
+  const note = $('cfg_qty_effective');
+  if (!note) return;
+  const qty = parseInt($('cfg_qty').value, 10) || 1;
+  const amount = parseFloat($('cfg_amount').value);
+  const pct = parseFloat($('cfg_position').value);
+  if (mode === 'qty') {
+    note.textContent = `Each trade uses ${qty} unit(s).`;
+    note.style.color = 'var(--muted)';
+  } else if (mode === 'fixed') {
+    note.textContent = `Each trade buys about ₹${Number.isFinite(amount) ? amount : 0} worth at the fill price; `
+      + `the Quantity box (${qty}) is ignored. Choose Fixed quantity to trade exactly ${qty}.`;
+    note.style.color = 'var(--muted)';
+  } else {
+    note.textContent = `Each trade uses ${Number.isFinite(pct) ? pct : 0}% of capital; the Quantity box (${qty}) is ignored.`;
+    note.style.color = 'var(--muted)';
+  }
+}
 function continuationRowConfig(row){
   const base = JSON.parse(JSON.stringify(continuationApplied || readCfg()));
   const cfg = { ...base, ...JSON.parse(JSON.stringify(continuationRowOverrides(row))),
@@ -4819,6 +4874,7 @@ function continuationRowConfig(row){
   return cfg;
 }
 let continuationSettingsSymbol = null;
+let continuationSettingsBanner = null;
 
 // Per-symbol editing reuses the real left-hand settings panel instead of a
 // duplicate form: the panel is loaded with that row's resolved config, and the
@@ -4852,13 +4908,23 @@ function continuationLoadConfigIntoPanel(cfg){
   setVal('cfg_capital', cfg.capital); setVal('cfg_comm', cfg.commission_pct);
   setVal('cfg_slip', cfg.slippage_pct); setVal('cfg_amount', cfg.position_amount);
   setVal('cfg_qty', cfg.fixed_qty); setVal('cfg_position', cfg.position_pct);
-  setRadio('pos_mode', cfg.sizing_mode); setRadio('side', cfg.side_mode);
+  // 'fixed' means a rupee amount per trade, so it must never disable the
+  // Quantity box: only the explicit 'qty' mode does that.
+  setRadio('pos_mode', cfg.sizing_mode);
+  setRadio('side', cfg.side_mode);
   setRadio('strat_mode', cfg.strategy_mode); setRadio('mult_type', cfg.multiplier_type);
   setVal('cfg_max_levels', cfg.max_levels);
   setVal('cfg_wt_pending_rule', cfg.wt_pending_rule);
   if (cfg.params?.wt){ setVal('cfg_wt_n1', cfg.params.wt.n1); setVal('cfg_wt_n2', cfg.params.wt.n2); }
   if (cfg.params?.ce){ setVal('cfg_ce_len', cfg.params.ce.length); setVal('cfg_ce_mult', cfg.params.ce.mult); }
   if (cfg.params?.st){ setVal('cfg_st_left', cfg.params.st.left); setVal('cfg_st_right', cfg.params.st.right); }
+  // Recovery is a select, not a checkbox: load the mode it encodes.
+  if ($('cfg_rec_mode') && (cfg.recovery_enabled != null || cfg.recovery_cumulative != null))
+    setVal('cfg_rec_mode', cfg.recovery_enabled ? (cfg.recovery_cumulative ? 'cumulative' : 'single') : 'off');
+  setVal('cfg_rec_buffer', cfg.recovery_buffer_amount);
+  setChk('cfg_rec_trail', cfg.recovery_trail_enabled);
+  setVal('cfg_rec_premium', cfg.recovery_trail_premium);
+  setVal('cfg_rec_step', cfg.recovery_trail_step);
   setChk('cfg_trail_on', cfg.trailing_enabled); setVal('cfg_trail_start', cfg.trailing_start_pct);
   setVal('cfg_trail_step', cfg.trailing_step_pct);
   setChk('cfg_trail_tighten', cfg.trailing_tighten_enabled);
@@ -4870,7 +4936,7 @@ function continuationLoadConfigIntoPanel(cfg){
   setChk('cfg_htf_filter', cfg.htf_filter_enabled);
   setChk('monitorAlreadyTriggered', cfg.allow_already_triggered);
   setVal('monitorMaxDiff', cfg.already_triggered_max_pct);
-  syncStratMode(); syncRecoveryInputs(); updateAppliedStatus();
+  syncStratMode(); syncRecoveryInputs(); continuationSyncSizingInputs(); updateAppliedStatus();
   return true;
 }
 function continuationPanelDiffOverrides(cfg){
@@ -4878,6 +4944,15 @@ function continuationPanelDiffOverrides(cfg){
   const overrides = {};
   for (const key of CONTINUATION_ROW_OVERRIDE_KEYS) {
     if (cfg[key] === undefined) continue;
+    if (JSON.stringify(cfg[key]) === JSON.stringify(shared[key])) continue;
+    overrides[key] = JSON.parse(JSON.stringify(cfg[key]));
+  }
+  // fno_mode / sheet_name / sheet are sent by readCfg and change the run, but
+  // older applied configs lack them; without pinning the ones that differ, an
+  // edit that only touches them would produce an empty diff and do nothing.
+  for (const key of ['fno_mode', 'sheet_name', 'fno_sheet']) {
+    if (cfg[key] === undefined) continue;
+    if (shared[key] === undefined) { overrides[key] = JSON.parse(JSON.stringify(cfg[key])); continue; }
     if (JSON.stringify(cfg[key]) === JSON.stringify(shared[key])) continue;
     overrides[key] = JSON.parse(JSON.stringify(cfg[key]));
   }
@@ -4895,12 +4970,15 @@ function continuationOpenSymbolInPanel(symbol, options = {}){
   continuationUpdateSettingsBanner();
   updateAppliedStatus();
   if (options.reveal && $('continuationSymbolWorkspace').hidden) continuationSetSymbolWorkspaceCollapsed(false);
-  if (options.scroll) $('cfg_buffer')?.scrollIntoView({behavior:'smooth', block:'center'});
+  // The settings panel stacks under the symbol table on this page, so the
+  // scroll alone is easy to miss; the editing line also offers a jump button.
+  if (options.scroll) { try { $('cfg_qty_row')?.scrollIntoView?.({behavior:'smooth', block:'center'}); } catch(e){} }
   if (options.focus) { const el = $(options.focus); if (el) { el.focus(); el.select?.(); } }
   return true;
 }
 function continuationCloseSymbolPanel(restoreShared = true){
   continuationSettingsSymbol = null;
+  continuationSettingsBanner = null;
   if (restoreShared && continuationApplied) continuationLoadConfigIntoPanel(continuationApplied);
   continuationUpdateSettingsBanner();
   updateAppliedStatus();
@@ -4913,31 +4991,63 @@ function continuationUpdateSettingsBanner(){
     editing.style.display = continuationSettingsSymbol ? '' : 'none';
     const name = $('continuationSymbolEditingName');
     if (name) name.textContent = continuationSettingsSymbol || '';
+    const jump = $('continuationPanelJump');
+    if (jump) jump.hidden = !continuationSettingsSymbol;
   }
   if (!continuationSettingsSymbol) {
     el.title = '';
     return;
   }
-  const own = Object.keys(continuationRowOverrides(continuationSettingsTargetRow() || {})).length;
-  el.textContent = `Editing ${continuationSettingsSymbol} only · ${own ? own + ' custom setting(s)' : 'using shared settings'} · Apply saves to this symbol`;
-  el.style.color = 'var(--accent)';
+  continuationSettingsBanner = {text:`Editing ${continuationSettingsSymbol} only · `
+    + `${Object.keys(continuationRowOverrides(continuationSettingsTargetRow() || {})).length
+      ? Object.keys(continuationRowOverrides(continuationSettingsTargetRow() || {})).length + ' custom setting(s)'
+      : 'using shared settings'} · Apply saves to this symbol`, color:'var(--accent)'};
+  el.textContent = continuationSettingsBanner.text;
+  el.style.color = continuationSettingsBanner.color;
   el.title = '✓ Apply changed settings writes these values to this symbol only. Other symbols keep their own settings.';
 }
 function continuationApplyToSymbol(){
   const row = continuationSettingsTargetRow();
   if (!row) return false;
   const cfg = readCfg();
+  // readCfg derives its symbol from the quick controls, which the loader sets
+  // to this row; keep the row identity authoritative either way.
+  cfg.symbol = row.symbol; cfg.interval = row.interval;
   const overrides = continuationPanelDiffOverrides(cfg);
-  if (Object.keys(overrides).length) row.overrides = overrides;
+  const note = continuationReconcileQtyOverrides(overrides, cfg);
+  const count = Object.keys(overrides).length;
+  if (count) row.overrides = overrides;
   else delete row.overrides;
   continuationSaveSymbolDraft();
   continuationSymbolsChanged();
-  continuationUpdateSettingsBanner();
-  updateAppliedStatus();
+  continuationSyncSizingInputs();
+  // updateAppliedStatus compares the whole panel against the shared config and
+  // would immediately overwrite this with "Changes not applied", which is what
+  // made a successful per-symbol apply look like it had done nothing.
+  const identity = ['indicators', 'params', 'heikin_ashi', 'wt_pending_rule', 'strategy_mode']
+    .filter(key => key in overrides);
+  continuationSettingsBanner = {text:`✓ Saved to ${row.symbol} only · ${count} custom setting(s)${note}`
+    + ' · other symbols unchanged · Scan now to use it'
+    + (identity.length ? ' · signal settings changed, rescan this symbol to rebuild its history' : ''),
+    color:'var(--good)'};
   const el = $('continuationAppliedStatus');
-  el.style.color = 'var(--good)';
-  el.textContent = `Applied to ${row.symbol} only · ${Object.keys(overrides).length} custom setting(s) · Scan now to use it`;
+  if (el) { el.textContent = continuationSettingsBanner.text; el.style.color = continuationSettingsBanner.color; }
+  if ($('continuationSymbolStatus')) $('continuationSymbolStatus').textContent =
+    `Saved ${count} own setting(s) for ${row.symbol}. Other rows and the shared settings are unchanged.`;
   return true;
+}
+// A quantity typed while the panel is in Fixed ₹ mode would be stored and then
+// ignored by the run, which looks exactly like "apply does nothing". Honour an
+// explicit quantity edit by switching only this symbol to fixed-quantity
+// sizing and saying so, rather than saving a value the run would ignore.
+function continuationReconcileQtyOverrides(overrides, cfg){
+  const qtyKeys = ['fixed_qty', 'base_qty'];
+  if (!qtyKeys.some(key => key in overrides)) return '';
+  if (cfg.sizing_mode === 'qty') return '';
+  overrides.sizing_mode = 'qty';
+  cfg.sizing_mode = 'qty';
+  continuationLoadConfigIntoPanel(cfg);
+  return ' · switched to Fixed quantity so the quantity is used';
 }
 function continuationOpenSettingsFromTrade(row){
   // Trades rows can be aggregate (symbol+TF) or a single expanded symbol.

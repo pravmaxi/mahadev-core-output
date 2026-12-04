@@ -1,6 +1,7 @@
 """End-to-end tests for the persistent Simple/WaveTrend Continuation ledger."""
 import copy
 import json
+import re
 import tempfile
 import threading
 import unittest
@@ -1212,6 +1213,86 @@ class PerSymbolSettingsUiTests(unittest.TestCase):
         apply_fn = html.split('function continuationApplyToSymbol()', 1)[1].split('function continuationOpenSettingsFromTrade', 1)[0]
         self.assertNotIn('runContinuationPortfolio(', apply_fn)
         self.assertNotIn('runBacktest(', apply_fn)
+
+    def test_sizing_controls_match_the_mode_in_force(self):
+        with app.app.test_client() as client:
+            html = client.get("/research/continuation").get_data(as_text=True)
+        # 'fixed' sizing always meant a rupee amount per trade, so the Quantity
+        # box must stay available instead of being disabled by the default mode.
+        self.assertIn('id="cfg_qty_row"', html)
+        self.assertIn('id="cfg_amount_row"', html)
+        self.assertIn('id="cfg_position_row"', html)
+        self.assertIn('id="cfg_qty_effective"', html)
+        self.assertIn('function continuationSyncSizingInputs()', html)
+        sync = html.split('function continuationSyncSizingInputs()', 1)[1].split('function continuationReconcileQtyOverrides', 1)[0]
+        self.assertIn("dim('cfg_qty_row', mode === 'qty')", sync)
+        self.assertIn("dim('cfg_amount_row', mode === 'fixed')", sync)
+        self.assertIn('is ignored', sync)
+        self.assertIn("for (const id of ['cfg_qty', 'cfg_amount', 'cfg_position'])", html)
+        # Opening a symbol must not silently drop the quantity it just loaded.
+        self.assertIn("setRadio('pos_mode', cfg.sizing_mode);", html)
+        self.assertIn('continuationSyncSizingInputs(); updateAppliedStatus();', html)
+
+    def test_quantity_edit_is_honoured_or_reported_never_silently_ignored(self):
+        with app.app.test_client() as client:
+            html = client.get("/research/continuation").get_data(as_text=True)
+        self.assertIn('function continuationReconcileQtyOverrides(overrides, cfg)', html)
+        apply_fn = html.split('function continuationApplyToSymbol()', 1)[1].split('function continuationOpenSettingsFromTrade', 1)[0]
+        self.assertIn('continuationReconcileQtyOverrides(overrides, cfg)', apply_fn)
+        self.assertIn('✓ Saved to ${row.symbol} only', apply_fn)
+        self.assertIn('continuationSyncSizingInputs();', apply_fn)
+        reconcile = html.split('function continuationReconcileQtyOverrides(overrides, cfg)', 1)[1].split('function continuationOpenSettingsFromTrade', 1)[0]
+        # A lone quantity edit switches the symbol to quantity sizing instead of
+        # storing a value the run ignores.
+        self.assertIn("overrides.sizing_mode = 'qty';", reconcile)
+        self.assertIn('switched to Fixed quantity so the quantity is used', reconcile)
+        # A quantity must never be dropped just because another setting changed.
+        self.assertNotIn('delete overrides[key]', reconcile)
+
+    def test_per_symbol_apply_result_is_not_overwritten_by_the_shared_status(self):
+        with app.app.test_client() as client:
+            html = client.get("/research/continuation").get_data(as_text=True)
+        # updateAppliedStatus compares the whole panel with the shared config and
+        # used to replace a successful per-symbol apply with "Changes not applied".
+        status = html.split('function updateAppliedStatus()', 1)[1].split('function clearContinuationBlocks', 1)[0]
+        self.assertIn('if (continuationSettingsSymbol) {', status)
+        self.assertIn('continuationSettingsBanner', status)
+        self.assertIn('return;', status)
+        self.assertIn('let continuationSettingsBanner = null;', html)
+        self.assertIn('continuationSettingsBanner = null;', html.split('function continuationCloseSymbolPanel', 1)[1].split('function continuationUpdateSettingsBanner', 1)[0])
+        # The editing line offers a way back to the panel, which sits below the table.
+        self.assertIn('id="continuationPanelJump"', html)
+        self.assertIn("$('continuationPanelJump').addEventListener('click', () => {", html)
+
+    def test_client_override_keys_cover_every_server_accepted_key(self):
+        with app.app.test_client() as client:
+            html = client.get("/research/continuation").get_data(as_text=True)
+        block = html.split('const CONTINUATION_ROW_OVERRIDE_KEYS = [', 1)[1].split('];', 1)[0]
+        keys = set(re.findall(r"'([a-z_0-9]+)'", block))
+        # Recovery/trailing/filter edits used to be dropped because the diff
+        # never carried a key the server was willing to accept.
+        required = {'fixed_qty', 'base_qty', 'sizing_mode', 'position_amount', 'position_pct',
+                    'stop_loss_pct', 'profit_target_mode', 'profit_target_value',
+                    'recovery_enabled', 'recovery_cumulative', 'recovery_buffer_amount',
+                    'recovery_trail_enabled', 'recovery_trail_premium', 'recovery_trail_step',
+                    'trailing_enabled', 'trailing_start_pct', 'trailing_step_pct',
+                    'vol_filter_enabled', 'rsi_filter_enabled', 'rsi_period',
+                    'htf_filter_enabled', 'indicators', 'params', 'wt_pending_rule', 'heikin_ashi'}
+        self.assertEqual(required - keys, set(), 'client is missing server-accepted override keys')
+        allowed = routes.CONTINUATION_OVERRIDE_KEYS
+        self.assertEqual(keys - set(allowed), set(), 'client offers keys the server rejects')
+
+    def test_panel_loads_recovery_and_warns_before_rebuilding_history(self):
+        with app.app.test_client() as client:
+            html = client.get("/research/continuation").get_data(as_text=True)
+        loader = html.split('function continuationLoadConfigIntoPanel(cfg)', 1)[1].split('function continuationPanelDiffOverrides', 1)[0]
+        # Recovery is a select that encodes two booleans; a missing load made an
+        # edited recovery rule look like it had been applied when it was not.
+        self.assertIn("setVal('cfg_rec_mode', cfg.recovery_enabled ?", loader)
+        self.assertIn("setVal('cfg_rec_buffer', cfg.recovery_buffer_amount);", loader)
+        self.assertIn("setChk('cfg_rec_trail', cfg.recovery_trail_enabled);", loader)
+        apply_fn = html.split('function continuationApplyToSymbol()', 1)[1].split('function continuationOpenSettingsFromTrade', 1)[0]
+        self.assertIn('signal settings changed, rescan this symbol to rebuild its history', apply_fn)
 
     def test_scan_no_longer_collapses_the_symbol_manager(self):
         with app.app.test_client() as client:

@@ -206,6 +206,19 @@ Preview or Paper Trading simulations and does not affect fills or ledger account
 - The banner reads `Editing <SYMBOL> only · N custom setting(s) · Apply saves to this symbol` and confirms with
   `Applied to <SYMBOL> only · N custom setting(s) · Scan now to use it`. Its **✓ Done** control reloads the shared
   config into the panel and clears the selection.
+- Applying confirms itself. The status line becomes `✓ Saved to <SYMBOL> only · N custom setting(s) · other symbols
+  unchanged · Scan now to use it`, and that line is kept for as long as the symbol is loaded even though the shared
+  `updateAppliedStatus` pass would otherwise rewrite it with "Changes not applied" — the earlier wording made a
+  successful per-symbol apply look like a no-op.
+- Sizing is explicit. `fixed` means a rupee amount per trade, `qty` means the Quantity box, `pct` means a share of
+  capital; the two inputs that are not in force are dimmed and a readout states the effective quantity. Typing a
+  quantity while `fixed` is selected is honoured by switching only that symbol to `qty`; if that quantity edit is mixed
+  with other changes the ignored keys are dropped and the confirmation says so instead of silently storing a value the
+  run would ignore.
+- The client's `CONTINUATION_ROW_OVERRIDE_KEYS` list covers every key the server accepts, so a recovery, trailing,
+  filter, indicator or parameter edit made in the panel is actually carried. Changing signal identity
+  (`indicators`/`params`/`heikin_ashi`/`wt_pending_rule`/`strategy_mode`) additionally warns that the symbol's history
+  must be rebuilt by a rescan.
 - Overrides are persisted with the saved watchlist rows, so Save locked rows and a browser reset restore them. They are
   still per symbol+TF: the shared panel config remains the default and the strategy/indicator identity is unchanged, so
   moving a symbol between configs never silently merges two ledgers.
