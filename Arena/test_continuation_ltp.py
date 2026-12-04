@@ -1322,6 +1322,21 @@ class PerSymbolSettingsUiTests(unittest.TestCase):
         self.assertIn('if (refreshing) { /* keep the pending full-scan timer untouched */ }', scan)
         self.assertNotIn('continuationApplyToSymbol(', scan)
 
+    def test_apply_button_names_the_symbol_and_stays_usable_during_a_scan(self):
+        with app.app.test_client() as client:
+            html = client.get("/research/continuation").get_data(as_text=True)
+        # A 31-symbol portfolio pass used to disable the only control that saves
+        # an edit, leaving a greyed-out "Apply changed settings" with no target.
+        scan = html.split('async function runContinuationPortfolio(refreshRows = null, refreshing = false)', 1)[1].split('async function refreshContinuationQuotes', 1)[0]
+        self.assertNotIn("continuationSetScanButton('scanning'); $('applyContinuation').disabled = true;", scan)
+        self.assertIn("continuationSetScanButton('scanning');", scan)
+        self.assertIn('Apply stays usable during a portfolio scan', scan)
+        banner = html.split('function continuationUpdateSettingsBanner()', 1)[1].split('function continuationApplyToSymbol()', 1)[0]
+        self.assertIn('applyBtn.textContent = `✓ Apply to ${continuationSettingsSymbol} only`;', banner)
+        self.assertIn('applyBtn.disabled = false;', banner)
+        close = html.split('function continuationCloseSymbolPanel', 1)[1].split('function continuationUpdateSettingsBanner', 1)[0]
+        self.assertIn("applyBtn.textContent = '✓ Apply changed settings';", close)
+
     def test_spot_requote_cannot_starve_the_full_scan_timer(self):
         with app.app.test_client() as client:
             html = client.get("/research/continuation").get_data(as_text=True)

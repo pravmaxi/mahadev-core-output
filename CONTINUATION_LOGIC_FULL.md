@@ -206,6 +206,9 @@ Preview or Paper Trading simulations and does not affect fills or ledger account
 - The banner reads `Editing <SYMBOL> only · N custom setting(s) · Apply saves to this symbol` and confirms with
   `Applied to <SYMBOL> only · N custom setting(s) · Scan now to use it`. Its **✓ Done** control reloads the shared
   config into the panel and clears the selection.
+- The panel's Apply button names its target while a symbol is loaded — `✓ Apply to <SYMBOL> only` — and it is never
+  disabled by a portfolio scan. A long 31-symbol pass used to grey it out, which looked like the save control had
+  disappeared. Apply only writes settings; it never starts a scan.
 - Applying confirms itself. The status line becomes `✓ Saved to <SYMBOL> only · N custom setting(s) · other symbols
   unchanged · Scan now to use it`, and that line is kept for as long as the symbol is loaded even though the shared
   `updateAppliedStatus` pass would otherwise rewrite it with "Changes not applied" — the earlier wording made a

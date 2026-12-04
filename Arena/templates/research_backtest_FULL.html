@@ -4989,6 +4989,8 @@ function continuationOpenSymbolInPanel(symbol, options = {}){
 function continuationCloseSymbolPanel(restoreShared = true){
   continuationSettingsSymbol = null;
   continuationSettingsBanner = null;
+  const applyBtn = $('applyContinuation');
+  if (applyBtn) { applyBtn.textContent = '✓ Apply changed settings'; applyBtn.title = ''; }
   if (restoreShared && continuationApplied) continuationLoadConfigIntoPanel(continuationApplied);
   continuationUpdateSettingsBanner();
   updateAppliedStatus();
@@ -5007,6 +5009,13 @@ function continuationUpdateSettingsBanner(){
   if (!continuationSettingsSymbol) {
     el.title = '';
     return;
+  }
+  const applyBtn = $('applyContinuation');
+  if (applyBtn) {
+    applyBtn.textContent = `✓ Apply to ${continuationSettingsSymbol} only`;
+    applyBtn.title = `Save the changes in this panel to ${continuationSettingsSymbol} only. `
+      + 'Other symbols and the shared settings are not changed, and no scan is started.';
+    applyBtn.disabled = false;
   }
   continuationSettingsBanner = {text:`Editing ${continuationSettingsSymbol} only · `
     + `${Object.keys(continuationRowOverrides(continuationSettingsTargetRow() || {})).length
@@ -5344,7 +5353,11 @@ async function runContinuationPortfolio(refreshRows = null, refreshing = false){
   const shared = JSON.parse(JSON.stringify(continuationApplied));
   const generation = ++continuationScanGeneration;
   const controller = new AbortController(); continuationScanAbort = controller;
-  continuationPortfolioBusy = true; continuationSetScanButton('scanning'); $('applyContinuation').disabled = true;
+  continuationPortfolioBusy = true; continuationSetScanButton('scanning');
+  // Apply stays usable during a portfolio scan: it writes settings (shared or one
+  // symbol) and never starts its own scan, so a long 31-symbol pass must not lock
+  // the user out of the only control that saves their edit.
+  $('applyContinuation').disabled = false;
   let scanOutcome = 'idle';
   setContinuationState('SCANNING', '#58a6ff');
   $('continuationStatus').textContent = `Scanning ${rows.length} independent symbol(s); each uses its own TF and shared strategy settings.`;
