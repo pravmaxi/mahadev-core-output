@@ -3513,7 +3513,12 @@ function scheduleContinuation(){
   }
   if (!CONTINUATION || !$('continuationAuto').checked || $('run').disabled) return;
   const seconds = Number($('continuationInterval').value);
-  const deadline = Date.now() + seconds * 1000;
+  // A spot re-quote for one stale symbol also calls this scheduler; starting a
+  // fresh interval from it starved the full scan forever (the countdown showed
+  // the full interval again after every poll). Keep the pending deadline.
+  const deadline = continuationNextFullScanAt > Date.now()
+    ? continuationNextFullScanAt : Date.now() + seconds * 1000;
+  continuationNextFullScanAt = deadline;
   setContinuationState('RUNNING · WAITING', '#3fb950');
   const update = () => {
     const remaining = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
@@ -3521,7 +3526,11 @@ function scheduleContinuation(){
   };
   update();
   continuationCountdown = setInterval(update, 1000);
-  continuationTimer = setTimeout(() => { clearInterval(continuationCountdown); runBacktest(); }, seconds * 1000);
+  continuationTimer = setTimeout(() => {
+    clearInterval(continuationCountdown);
+    continuationNextFullScanAt = 0;   // a full scan restarts the interval
+    runBacktest();
+  }, Math.max(0, deadline - Date.now()));
 }
 function pauseContinuationLtp(message){
   clearTimeout(continuationLtpTimer);
@@ -4873,6 +4882,7 @@ function continuationRowConfig(row){
     symbol: row.symbol, interval: row.interval };
   return cfg;
 }
+let continuationNextFullScanAt = 0;
 let continuationSettingsSymbol = null;
 let continuationSettingsBanner = null;
 
@@ -5098,6 +5108,22 @@ function continuationSymbolsChanged(){
   continuationPrunePortfolioResults();
   continuationRenderSymbolRows();
   if (CONTINUATION && typeof renderContinuationPortfolio === 'function') renderContinuationPortfolio();
+  continuationReportPendingSymbols();
+}
+// Rows that have never been scanned are invisible in the aggregate blocks, so
+// say explicitly how many are waiting instead of letting a long first pass look
+// like the new symbols were ignored.
+function continuationReportPendingSymbols(){
+  if (!CONTINUATION || !$('continuationStatus')) return;
+  const keys = continuationPanelKeys();
+  if (!keys || !keys.size) return;
+  const known = new Set(Object.values(continuationPortfolioResults).map(entry => continuationPanelPair(entry)));
+  const pending = [...keys].filter(key => !known.has(key)).length;
+  if (!pending) return;
+  const when = continuationPortfolioBusy ? 'this scan' : 'Scan now';
+  $('continuationStatus').textContent =
+    `${pending} of ${keys.size} symbol(s) have no result yet and will run on ${when}. `
+    + 'Each symbol is fetched one at a time, so a long list takes a while.';
 }
 function continuationPortfolioEntry(key){ return continuationPortfolioResults[key] || null; }
 function continuationPortfolioDecorateTrades(entry){
@@ -5144,7 +5170,15 @@ function renderContinuationPortfolioCards(entries, allTrades){
     for (const origin of ['backtest','continuation']) for (const field of ['realized_pnl','estimated_open_pnl','total_pnl'])
       combined.pnl_by_entry_origin[origin][field] += Number(origins[origin][field]) || 0;
   }
-  const cards = [['Active symbols',entries.length],['Completed trades',combined.completed_trades],['Open positions',combined.open_positions],
+  // A newly added symbol has no result yet, so counting only rendered entries
+  // made 31 freshly added rows look ignored. Show what the panel will scan and
+  // how many of those this scan has already answered.
+  const scheduled = continuationPanelKeys() ? continuationPanelKeys().size : entries.length;
+  const known = new Set(entries.map(entry => continuationPanelPair(entry)));
+  const pending = continuationPanelKeys()
+    ? [...continuationPanelKeys()].filter(key => !known.has(key)).length : 0;
+  const cards = [[pending ? `Active symbols (${scheduled - pending}/${scheduled} scanned)` : 'Active symbols', entries.length],
+    ['Completed trades',combined.completed_trades],['Open positions',combined.open_positions],
     ['Realised P&L',fmt(combined.realized_pnl)],['Estimated open P&L',fmt(combined.estimated_open_pnl)]];
   $('cards').innerHTML = cards.map(([key,value]) => `<div class="card"><div class="k">${key}</div><div class="v">${value}</div></div>`).join('') +
     continuationPnlOriginCard(combined, allTrades, fmt);
@@ -5292,11 +5326,21 @@ async function runContinuationPortfolio(refreshRows = null, refreshing = false){
     ? continuationRowsForRun().filter(row => row.symbol === resyncRequest.symbol && row.interval === resyncRequest.interval)
     : continuationRowsForRun());
   if (!rows.length) { $('continuationStatus').textContent = 'Add at least one symbol before scanning.'; return; }
-  if (!refreshing) {
+  // While a symbol is loaded in the panel the button and the timer must not
+  // touch it: applying is the user's explicit action, and a background scan
+  // used to commit the panel's unsaved values as that symbol's overrides.
+  if (!refreshing && !continuationSettingsSymbol) {
     continuationSetQuickFromRow(rows[0]);
     if (!applyContinuationSettings(false)) return;
   }
-  if (!continuationApplied && !applyContinuationSettings(false)) return;
+  if (!continuationApplied) {
+    const editing = continuationSettingsSymbol;
+    continuationSettingsSymbol = null;          // apply the shared config, not the row
+    const applied = applyContinuationSettings(false);
+    continuationSettingsSymbol = editing;
+    continuationUpdateSettingsBanner();
+    if (!applied) return;
+  }
   const shared = JSON.parse(JSON.stringify(continuationApplied));
   const generation = ++continuationScanGeneration;
   const controller = new AbortController(); continuationScanAbort = controller;
@@ -5345,6 +5389,7 @@ async function runContinuationPortfolio(refreshRows = null, refreshing = false){
     // deliver a new 1m bar a minute later. Refresh live quotes once here so the
     // LTP column is not left showing the scan-time price until the next poll.
     if (successful.length) await refreshContinuationQuotes(successful).catch(() => {});
+    continuationReportPendingSymbols();
   } catch(e) {
     scanOutcome = 'failed';
     if (generation !== continuationScanGeneration) return;
@@ -5357,7 +5402,8 @@ async function runContinuationPortfolio(refreshRows = null, refreshing = false){
     $('applyContinuation').disabled = false;
     if (generation === continuationScanGeneration) {
       continuationScanAbort = null;
-      if ($('continuationAuto').checked) scheduleContinuation();
+      if (refreshing) { /* keep the pending full-scan timer untouched */ }
+      else if ($('continuationAuto').checked) scheduleContinuation();
       else if ($('continuationLtpPoll').checked) setContinuationState('LTP ONLY', '#3fb950');
       else setContinuationState('STOPPED', '#8b949e');
       scheduleContinuationLtp();

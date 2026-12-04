@@ -226,6 +226,23 @@ Preview or Paper Trading simulations and does not affect fills or ledger account
   **▲ Hide symbol manager / ▼ Open symbol manager (N)** button, and collapsing persists across reloads; a scan that
   finishes while settings are open or being edited leaves the workspace exactly as the user left it.
 
+## Adding symbols while a scan runs
+
+- A scan is a snapshot: `runContinuationPortfolio` reads `continuationRowsForRun()` once, so rows added
+  while it is in flight join the **next** scan. That is deliberate — a running request cannot gain symbols
+  half-way through — and the panel reports it: `continuationReportPendingSymbols()` states
+  `<n> of <total> symbol(s) have no result yet and will run on Scan now`, and the Active symbols card becomes
+  `Active symbols (2/32 scanned)` until every scheduled row has an answer.
+- Symbols run one at a time, server-side and sequentially, so a freshly added list of 31 symbols takes a long
+  first pass. Their rows only appear in In Process/Trades once each has been answered.
+- A scan never applies the panel. While a symbol is loaded in the panel, neither the button nor the automatic
+  timer calls `applyContinuationSettings`, so a background scan cannot commit — or erase — that symbol's
+  overrides. If no shared config has ever been applied, the scan applies the shared config explicitly with the
+  per-symbol selection temporarily cleared, then restores the banner.
+- A spot re-quote (`refreshing = true`, used for one stale symbol) does not reschedule the full scan.
+  `continuationNextFullScanAt` keeps the pending deadline, which is only reset when a full scan actually starts;
+  before this, every poll restarted the interval and the full scan could be postponed indefinitely.
+
 ## Active symbol set versus persisted ledgers
 
 - The Continuation symbols panel is authoritative for what the aggregate blocks show. `continuationPanelKeys()`

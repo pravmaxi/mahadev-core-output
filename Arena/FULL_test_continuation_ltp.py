@@ -1294,6 +1294,44 @@ class PerSymbolSettingsUiTests(unittest.TestCase):
         apply_fn = html.split('function continuationApplyToSymbol()', 1)[1].split('function continuationOpenSettingsFromTrade', 1)[0]
         self.assertIn('signal settings changed, rescan this symbol to rebuild its history', apply_fn)
 
+    def test_new_symbols_join_the_next_scan_and_are_reported_while_waiting(self):
+        with app.app.test_client() as client:
+            html = client.get("/research/continuation").get_data(as_text=True)
+        # Rows added after a scan started must be picked up by the next one.
+        self.assertIn('function continuationRowsForRun()', html)
+        self.assertIn('function continuationReportPendingSymbols()', html)
+        changed = html.split('function continuationSymbolsChanged(){', 1)[1].split('function continuationReportPendingSymbols', 1)[0]
+        self.assertIn('continuationReportPendingSymbols();', changed)
+        report = html.split('function continuationReportPendingSymbols()', 1)[1].split('function ', 1)[0]
+        self.assertIn('have no result yet and will run on', report)
+        # The aggregate blocks only render answered symbols, so the card must
+        # admit how many scheduled symbols have not been scanned yet.
+        self.assertIn('scanned)', html)
+        self.assertIn('Active symbols (${scheduled - pending}/${scheduled} scanned)', html)
+
+    def test_background_scan_never_applies_the_panel_being_edited(self):
+        with app.app.test_client() as client:
+            html = client.get("/research/continuation").get_data(as_text=True)
+        scan = html.split('async function runContinuationPortfolio(refreshRows = null, refreshing = false)', 1)[1].split('async function refreshContinuationQuotes', 1)[0]
+        # The old code called applyContinuationSettings(false) on every scan,
+        # which committed (or erased) the edited symbol's overrides.
+        self.assertIn('if (!refreshing && !continuationSettingsSymbol) {', scan)
+        self.assertIn('continuationSettingsSymbol = null;          // apply the shared config, not the row', scan)
+        self.assertIn('continuationUpdateSettingsBanner();', scan)
+        # A spot re-quote must leave the pending full-scan timer alone.
+        self.assertIn('if (refreshing) { /* keep the pending full-scan timer untouched */ }', scan)
+        self.assertNotIn('continuationApplyToSymbol(', scan)
+
+    def test_spot_requote_cannot_starve_the_full_scan_timer(self):
+        with app.app.test_client() as client:
+            html = client.get("/research/continuation").get_data(as_text=True)
+        self.assertIn('let continuationNextFullScanAt = 0;', html)
+        sched = html.split('function scheduleContinuation(){', 1)[1].split('function pauseContinuationLtp', 1)[0]
+        self.assertIn('continuationNextFullScanAt > Date.now()', sched)
+        self.assertIn('continuationNextFullScanAt = deadline;', sched)
+        self.assertIn('Math.max(0, deadline - Date.now())', sched)
+        self.assertIn('continuationNextFullScanAt = 0;   // a full scan restarts the interval', sched)
+
     def test_scan_no_longer_collapses_the_symbol_manager(self):
         with app.app.test_client() as client:
             html = client.get("/research/continuation").get_data(as_text=True)
