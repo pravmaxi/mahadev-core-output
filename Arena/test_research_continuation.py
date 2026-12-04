@@ -1,10 +1,13 @@
 import copy
+import tempfile
+import threading
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 import app
 import research_backtest
 import research_routes
-from research_continuation import continuation_view
+from research_continuation import ContinuationEngine, continuation_view
 from datetime import datetime, timedelta, timezone
 from math import sin
 
@@ -20,6 +23,26 @@ def candles():
     return rows
 
 class ContinuationTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.old_engine = research_routes.CONTINUATION_ENGINE
+        research_routes.CONTINUATION_ENGINE = ContinuationEngine(Path(self.temp.name) / 'ledger.json')
+        research_routes.CONTINUATION_ACTIVE = None
+        research_routes.CONTINUATION_STOP_EPOCH = 0
+        research_routes.CONTINUATION_FETCH_LOCK = threading.Lock()
+        self.quote_patch = patch.object(research_routes, '_continuation_quote', side_effect=lambda symbol, volume_start=None: {
+            'ltp': None, 'ltp_status': 'unavailable', 'ltp_symbol': symbol,
+            'quote_time': None, 'quote_age_seconds': None, 'quote_source': 'test',
+            'bar_volume': None, 'volume_complete': False,
+        })
+        self.quote_patch.start()
+
+    def tearDown(self):
+        self.quote_patch.stop()
+        research_routes.CONTINUATION_ACTIVE = None
+        research_routes.CONTINUATION_ENGINE = self.old_engine
+        self.temp.cleanup()
+
     def test_alternate_cycle_separates_open_leg_from_prior_flips(self):
         original={'to':'today','candles':[{'c':101}], 'trades':[
             {'reason':'target','pnl':20},
