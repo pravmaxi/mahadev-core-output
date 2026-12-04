@@ -22,7 +22,8 @@
   <span id="continuationStatus">Off. Press Scan now, enable continuous recalculation, or enable LTP polling.</span>
   <div id="continuationLtpState" style="margin-top:5px;color:var(--muted)">LTP poll off.</div>
   <div id="continuationPollingNotice" style="margin-top:5px;color:var(--muted)">Full scans pause LTP polls. Yahoo/network delay and rate limits apply; returning to this tab triggers an enabled poll.</div>
-  <div style="margin-top:6px"><b>Last successful scan (device time):</b> <span id="continuationLastScan">—</span> · <b>Quote:</b> <span id="continuationQuoteStatus">Not checked yet</span>
+  <div style="margin-top:6px"><b>Last successful scan (device time):</b> <span id="continuationLastScan">—</span>
+    <span id="continuationSchedule">· <b>took:</b> —</span> · <b>Quote:</b> <span id="continuationQuoteStatus">Not checked yet</span>
     <details class="infoHelp"><summary class="infoIcon" aria-label="About scanning and LTP polling">i</summary><div class="infoHelpBody"><p>After a successful Simple + WaveTrend scan, LTP polling is independent of continuous recalculation and runs whenever its checkbox is on and the full scan is idle. Turn continuous recalculation off to stop timer-driven scans; LTP-only mode still requests a required closed-bar refresh when a quote reaches a newer strategy bar, because new WT crosses require new candles; existing signal levels remain actionable while that refresh runs. Fresh valid quotes, including the scan's own quote, are processing ticks. Stale, unknown-time, unavailable and out-of-order quotes do not change the ledger; exact duplicates do not repeat fills. Stop aborts both browser workflows and invalidates in-flight server commits. Polling runs in this browser tab only; background tabs may be delayed. Open P&amp;L remains an estimate, not a live fill.</p><p>LTP polling now offers 5 and 10 seconds; full scans offer 15 and 30 seconds. A committed Trades change is sent to JSON and then Paper Preview in that same LTP processing cycle. For lower simulation delay, start with 5-second LTP polling and continuous recalculation off; use short full-scan intervals cautiously because each scan pauses LTP polling. Faster requests cannot force Yahoo to provide a newer quote or guarantee equal Trades/Paper fills.</p></div></details>
   </div>
 </div>
@@ -73,6 +74,8 @@
     {% if continuation %}<button type="button" id="applyContinuation" class="pillBtn">✓ Apply changed settings</button>
     <span id="continuationAppliedStatus" style="color:var(--muted);font-size:11px">Settings not yet applied</span>{% endif %}
     <button id="run" class="btnPrimary">▶ {{ 'Scan now' if continuation else 'Run Backtest' }}</button>
+    <span id="continuationScanProgress" hidden role="status" aria-live="polite" style="font-size:11.5px;font-weight:600"></span>
+    <span id="continuationScanProgressDetail" style="color:var(--muted);font-size:11px"></span>
     <button id="runBatch" class="btnPrimary" hidden>▶ Run Batch</button>
     <button id="stopBatch" hidden
             style="background:#f85149;border:none;color:#fff;border-radius:6px;
@@ -5328,6 +5331,82 @@ function continuationSetScanButton(mode = 'idle'){
     }, 2500);
   }
 }
+function continuationDuration(seconds){
+  const total = Math.round(Number(seconds) || 0);
+  if (total < 60) return `${total}s`;
+  const minutes = Math.floor(total / 60), rest = total % 60;
+  if (minutes < 60) return rest ? `${minutes}m ${rest}s` : `${minutes}m`;
+  return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+}
+// Duration of the most recent completed portfolio scan, per symbol as well, so a
+// long pass can be judged instead of guessed at.
+let continuationLastTiming = null;
+function continuationRenderLastScan(){
+  const when = $('continuationLastScan'), sched = $('continuationSchedule');
+  if (!sched) return;
+  const timing = continuationLastTiming;
+  if (!timing) { sched.innerHTML = '<b>took:</b> —'; return; }
+  const parts = [`<b>took:</b> ${continuationDuration(timing.total_seconds)} for ${timing.requested} symbol(s)`];
+  if (timing.requested) parts.push(`≈ ${(timing.total_seconds / timing.requested).toFixed(1)}s each`);
+  if (timing.failed) parts.push(`${timing.failed} failed`);
+  sched.innerHTML = parts.join(' · ');
+  if (timing.finished && when) {
+    const date = new Date(Number(timing.finished) * 1000);
+    if (!isNaN(date.getTime())) when.textContent = date.toLocaleString();
+  }
+}
+function continuationRenderScanProgress(progress){
+  if (!progress) return;
+  const label = $('continuationScanProgress');
+  const detail = $('continuationScanProgressDetail');
+  const running = progress.busy === true;
+  if (label) label.hidden = false;
+  const done = progress.done || 0, total = progress.requested || 0;
+  if (running) {
+    const current = progress.current ? ` · now: ${progress.current_symbol} (${progress.current})` : '';
+    const elapsed = continuationDuration(progress.elapsed || 0);
+    const rate = done ? ` · ≈ ${((progress.elapsed || 0) / done).toFixed(1)}s per symbol` : '';
+    const left = done && total > done
+      ? ` · ≈ ${continuationDuration((total - done) * ((progress.elapsed || 0) / done))} left` : '';
+    if (label) {
+      label.textContent = total ? `Scanning ${done}/${total} symbols` : 'Scanning…';
+      label.style.color = 'var(--accent)';
+    }
+    if (detail) detail.textContent = `${elapsed} elapsed${current}${rate}${left}`;
+  } else if (progress.finished) {
+    if (label) {
+      label.textContent = `Last scan: ${done}/${total} symbols in ${continuationDuration(progress.total_seconds)}`;
+      label.style.color = progress.failed ? 'var(--bad)' : 'var(--good)';
+    }
+    if (detail) detail.textContent = progress.failed
+      ? `${progress.failed} symbol(s) failed; the rest kept their independent ledgers.`
+      : `≈ ${((progress.total_seconds || 0) / Math.max(1, total)).toFixed(1)}s per symbol on average.`;
+  }
+}
+// While a portfolio scan runs, poll the server for real progress. The scan
+// itself is a single long request, so without this the page could only show a
+// spinner and it was impossible to tell a slow scan from a stuck one.
+let continuationProgressPoll = null;
+function continuationStopProgressPoll(){
+  if (continuationProgressPoll) { clearInterval(continuationProgressPoll); continuationProgressPoll = null; }
+}
+function continuationStartProgressPoll(){
+  continuationStopProgressPoll();
+  const tick = async () => {
+    try {
+      const response = await fetch('/research/api/continuation/portfolio/progress', {cache:'no-store'});
+      const progress = await response.json();
+      continuationRenderScanProgress(progress);
+      if (progress && progress.busy === false && progress.finished) {
+        continuationLastTiming = {total_seconds:progress.total_seconds, requested:progress.requested,
+          failed:progress.failed, finished:progress.finished};
+        continuationRenderLastScan();
+      }
+    } catch(e) { /* the scan request itself is authoritative; polling is advisory */ }
+  };
+  tick();
+  continuationProgressPoll = setInterval(tick, 1000);
+}
 async function runContinuationPortfolio(refreshRows = null, refreshing = false){
   if (continuationPortfolioBusy) return;
   const resyncRequest = continuationResyncRequest;
@@ -5354,6 +5433,7 @@ async function runContinuationPortfolio(refreshRows = null, refreshing = false){
   const generation = ++continuationScanGeneration;
   const controller = new AbortController(); continuationScanAbort = controller;
   continuationPortfolioBusy = true; continuationSetScanButton('scanning');
+  if (!refreshing) continuationStartProgressPoll();
   // Apply stays usable during a portfolio scan: it writes settings (shared or one
   // symbol) and never starts its own scan, so a long 31-symbol pass must not lock
   // the user out of the only control that saves their edit.
@@ -5410,6 +5490,21 @@ async function runContinuationPortfolio(refreshRows = null, refreshing = false){
     $('continuationStatus').textContent = 'Scan failed or was stopped. Previous successful symbol ledgers were retained.';
   } finally {
     continuationPortfolioBusy = false;
+    if (!refreshing) {
+      continuationStopProgressPoll();
+      // Re-read the server's own timing so "took" matches what the engine
+      // measured rather than this tab's round trip.
+      try {
+        const response = await fetch('/research/api/continuation/portfolio/progress', {cache:'no-store'});
+        const progress = await response.json();
+        continuationRenderScanProgress(progress);
+        if (progress && progress.finished) {
+          continuationLastTiming = {total_seconds:progress.total_seconds, requested:progress.requested,
+            failed:progress.failed, finished:progress.finished};
+          continuationRenderLastScan();
+        }
+      } catch(e) {}
+    }
     // Always restore controls, including Stop/abort generation invalidation.
     continuationSetScanButton(generation === continuationScanGeneration ? scanOutcome : 'idle');
     $('applyContinuation').disabled = false;
@@ -5544,6 +5639,7 @@ if (CONTINUATION) {
   try { continuationApplied = JSON.parse(localStorage.getItem(CONTINUATION_APPLIED_KEY) || 'null'); } catch(e) { continuationApplied = null; }
   loadPaperPreview();
   continuationBooting = false; updateAppliedStatus();
+  continuationRenderLastScan();
   syncInProcessLive();
   loadSelectedJson();
   if ($('monitorInGsheet') && $('monitorInGsheet').checked) fetchInProcessTabs(true);

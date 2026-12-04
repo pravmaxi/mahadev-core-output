@@ -246,6 +246,19 @@ Preview or Paper Trading simulations and does not affect fills or ledger account
   `continuationNextFullScanAt` keeps the pending deadline, which is only reset when a full scan actually starts;
   before this, every poll restarted the interval and the full scan could be postponed indefinitely.
 
+## Scan progress and timing
+
+- A portfolio scan is a single long POST, so the page cannot infer progress from it. `GET
+  /research/api/continuation/portfolio/progress` reports `{busy, done, requested, current, current_symbol, elapsed,
+  failed, finished, total_seconds}` from `CONTINUATION_PORTFOLIO_PROGRESS`, updated under the state lock before each
+  symbol and after each one. The page polls it every second while a scan runs.
+- The scan line shows `Scanning 12/31 symbols · 3m 20s elapsed · now: AAPL (12) · ≈ 15.0s per symbol · ≈ 4m 45s left`,
+  and on completion `Last scan: 31/31 symbols in 7m 45s` with the per-symbol average. This is what turns a spinner of
+  unknown duration into a measurable pass; 31 symbols at ~15s each is roughly 8 minutes, which is normal, not a hang.
+- **Last successful scan (device time)** shows the finish time of the last completed portfolio scan, next to
+  **took:** the server-measured duration and per-symbol average. Both are refreshed from the progress route, so the
+  figure is the engine's own timing rather than the browser's round trip.
+
 ## Active symbol set versus persisted ledgers
 
 - The Continuation symbols panel is authoritative for what the aggregate blocks show. `continuationPanelKeys()`

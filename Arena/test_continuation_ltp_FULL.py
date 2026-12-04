@@ -2,6 +2,7 @@
 import copy
 import json
 import re
+import time
 import tempfile
 import threading
 import unittest
@@ -1336,6 +1337,83 @@ class PerSymbolSettingsUiTests(unittest.TestCase):
         self.assertIn('applyBtn.disabled = false;', banner)
         close = html.split('function continuationCloseSymbolPanel', 1)[1].split('function continuationUpdateSettingsBanner', 1)[0]
         self.assertIn("applyBtn.textContent = '✓ Apply changed settings';", close)
+
+    def test_scan_progress_and_last_scan_timing_are_exposed(self):
+        with app.app.test_client() as client:
+            html = client.get("/research/continuation").get_data(as_text=True)
+        # The scan is one long request, so the page polls real per-symbol progress
+        # rather than showing a spinner that cannot be distinguished from a hang.
+        self.assertIn('id="continuationScanProgress"', html)
+        self.assertIn('id="continuationScanProgressDetail"', html)
+        self.assertIn('/research/api/continuation/portfolio/progress', html)
+        self.assertIn('function continuationStartProgressPoll()', html)
+        self.assertIn('function continuationStopProgressPoll()', html)
+        self.assertIn('continuationStartProgressPoll();', html)
+        self.assertIn('function continuationRenderScanProgress(progress)', html)
+        progress = html.split('function continuationRenderScanProgress(progress)', 1)[1].split('// While a portfolio scan runs', 1)[0]
+        self.assertIn('elapsed', progress)
+        self.assertIn('per symbol', progress)
+        # Last scan time and how long it took are both shown, not just a timestamp.
+        self.assertIn('id="continuationLastScan"', html)
+        self.assertIn('id="continuationSchedule"', html)
+        self.assertIn('function continuationRenderLastScan()', html)
+        self.assertIn('took:', html)
+        self.assertIn('function continuationDuration(seconds)', html)
+        self.assertIn('continuationRenderLastScan();', html)
+
+    def test_progress_route_reports_running_scan_and_final_duration(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            old_engine = routes.CONTINUATION_ENGINE
+            old_file = routes.CONTINUATION_SYMBOLS_FILE
+            routes.CONTINUATION_ENGINE = ContinuationEngine(Path(tmp) / "ledger.json")
+            routes.CONTINUATION_SYMBOLS_FILE = Path(tmp) / "symbols.json"
+            routes.CONTINUATION_ACTIVE = None
+            routes.CONTINUATION_ACTIVE_MANY.clear()
+            routes.CONTINUATION_STOP_EPOCH = 0
+            routes.CONTINUATION_FETCH_LOCK = threading.Lock()
+            routes.CONTINUATION_PORTFOLIO_PROGRESS.clear()
+            body = {**config(), "stop_epoch": 0, "symbols": [
+                {"symbol": "AMD", "interval": "1m"},
+                {"symbol": "CTSH", "interval": "1m"},
+                {"symbol": "AAPL", "interval": "1m"},
+            ]}
+
+            def fake_impl(cfg, active):
+                time.sleep(0.05)
+                class Response:
+                    def get_json(self):
+                        return {"ok": True, "continuation": {"applied_cfg": cfg}}
+                return Response()
+
+            seen = []
+            try:
+                with patch.object(routes, "_api_backtest_run_impl", fake_impl):
+                    client = app.app.test_client()
+                    def watch():
+                        for _ in range(3):
+                            time.sleep(0.04)
+                            seen.append(client.get("/research/api/continuation/portfolio/progress").get_json())
+                    watcher = threading.Thread(target=watch)
+                    watcher.start()
+                    run = client.post(
+                        "/research/api/continuation/portfolio/run", json=body).get_json()
+                    watcher.join()
+                self.assertEqual(run["requested"], 3)
+                self.assertIsInstance(run["seconds"], float)
+                busy = [entry for entry in seen if entry.get("busy")]
+                self.assertTrue(busy, "progress should report a running scan")
+                self.assertLessEqual(max(entry["done"] for entry in busy), 3)
+                final = client.get("/research/api/continuation/portfolio/progress").get_json()
+                self.assertFalse(final["busy"])
+                self.assertEqual(final["done"], 3)
+                self.assertEqual(final["requested"], 3)
+                self.assertGreaterEqual(final["total_seconds"], 0.1)
+                self.assertEqual(final["last_seconds"], final["total_seconds"])
+                self.assertIn("finished_at", final)
+            finally:
+                routes.CONTINUATION_ENGINE = old_engine
+                routes.CONTINUATION_SYMBOLS_FILE = old_file
+                routes.CONTINUATION_PORTFOLIO_PROGRESS.clear()
 
     def test_spot_requote_cannot_starve_the_full_scan_timer(self):
         with app.app.test_client() as client:

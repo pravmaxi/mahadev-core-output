@@ -30,6 +30,10 @@ CONTINUATION_STATE_LOCK = threading.RLock()
 CONTINUATION_STOP_EPOCH = 0
 CONTINUATION_ACTIVE = None  # Legacy one-symbol API: {epoch, key, symbol}.
 CONTINUATION_ACTIVE_MANY = {}  # Portfolio API: independent key -> active context.
+# Live progress for a running portfolio scan. The scan owns a Yahoo fetch per
+# symbol and can take minutes, so the page polls this instead of showing a
+# spinner with no evidence of movement.
+CONTINUATION_PORTFOLIO_PROGRESS = {}
 SCANNER_JOBS = {}
 DATA_DIR = Path(__file__).resolve().parent / 'data' / 'research'
 DATA_DIR.mkdir(parents=True, exist_ok=True)
@@ -1772,10 +1776,24 @@ def api_continuation_portfolio_run():
     except ContinuationError as exc:
         return jsonify({"ok": False, "error": str(exc)}), 400
     results = []
+    started = time.time()
+    with CONTINUATION_STATE_LOCK:
+        CONTINUATION_PORTFOLIO_PROGRESS.clear()
+        CONTINUATION_PORTFOLIO_PROGRESS.update({
+            "busy": True, "started": started, "requested": len(configs),
+            "done": 0, "failed": 0, "current": None, "current_symbol": None,
+            "resync": body.get("resync_persistent") is True,
+            "total_seconds": None, "last_seconds": None,
+        })
     with CONTINUATION_FETCH_LOCK:
         with CONTINUATION_STATE_LOCK:
             start_epoch = CONTINUATION_STOP_EPOCH
-        for cfg in configs:
+        for position, cfg in enumerate(configs, start=1):
+            with CONTINUATION_STATE_LOCK:
+                CONTINUATION_PORTFOLIO_PROGRESS.update({
+                    "current": position, "current_symbol": cfg["symbol"],
+                    "current_interval": cfg["interval"], "elapsed": time.time() - started,
+                })
             key = context_key(cfg)
             with CONTINUATION_STATE_LOCK:
                 if start_epoch != CONTINUATION_STOP_EPOCH:
@@ -1796,9 +1814,39 @@ def api_continuation_portfolio_run():
                     "stopped": bool(payload and payload.get("stopped")),
                     "error": None if payload and payload.get("ok") else (payload or {}).get("error")}
             results.append(item)
+            with CONTINUATION_STATE_LOCK:
+                CONTINUATION_PORTFOLIO_PROGRESS.update({
+                    "done": position,
+                    "failed": sum(1 for entry in results if not entry.get("ok")),
+                    "elapsed": time.time() - started,
+                })
+    finished = time.time()
+    seconds = round(finished - started, 2)
+    with CONTINUATION_STATE_LOCK:
+        CONTINUATION_PORTFOLIO_PROGRESS.update({
+            "busy": False, "done": len(results), "current": None, "current_symbol": None,
+            "finished": finished, "total_seconds": seconds, "last_seconds": seconds,
+            "failed": sum(1 for item in results if not item.get("ok")),
+        })
     return jsonify({"ok": any(item["ok"] for item in results), "results": results,
                     "completed": sum(1 for item in results if item.get("data") is not None),
-                    "requested": len(configs)})
+                    "requested": len(configs), "seconds": seconds})
+
+
+@research_bp.route("/api/continuation/portfolio/progress", methods=["GET"])
+def api_continuation_portfolio_progress():
+    """Progress and timing for the running or most recent portfolio scan."""
+    with CONTINUATION_STATE_LOCK:
+        payload = dict(CONTINUATION_PORTFOLIO_PROGRESS)
+    if payload.get("finished"):
+        payload["finished_at"] = datetime.fromtimestamp(
+            payload["finished"], tz=timezone.utc).isoformat()
+    for key in ("started", "finished"):
+        if payload.get(key):
+            payload[key] = datetime.fromtimestamp(payload[key], tz=timezone.utc).isoformat()
+    if payload.get("busy"):
+        payload["elapsed"] = round(payload.get("elapsed") or 0, 1)
+    return jsonify(payload)
 
 
 @research_bp.route("/api/continuation/portfolio/ltp", methods=["POST"])
