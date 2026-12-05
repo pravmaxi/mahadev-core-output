@@ -101,12 +101,13 @@ HEALTH_CODES = {
     "logic_changed": "a trading function differs from its reviewed fingerprint",
 }
 LOGIC_FUNCS = (
-    "context_key", "ltp_supported", "_config_for", "_trade_id",
+    "context_key", "ltp_supported", "_config_for", "_trade_id", "_price_out",
     "_adopt_initial", "_enter", "_close_position", "_check_price_exit",
     "_volume_allows", "_open_trade", "_entry_mismatch", "_exit_mismatch",
     "_reconcile_existing", "_combined",
     "ContinuationEngine._load", "ContinuationEngine._commit",
     "ContinuationEngine.reconcile", "ContinuationEngine.tick", "ContinuationEngine.reset_context",
+    "ContinuationEngine.reset_contexts",
     "backtest._qty_for", "backtest._target_px", "backtest._recovery_target_px",
     "backtest._update_pending", "backtest._trailing_sl_price",
     "backtest._continuation_pending_book", "backtest._continuation_bar_end",
@@ -121,21 +122,23 @@ HEALTH_REVIEWED = {
     'ltp_supported': '484f12986a5f',
     '_config_for': 'a590e7afe360',
     '_trade_id': '52afec7472b6',
+    '_price_out': '257c94520353',
     '_adopt_initial': '97f128532e0f',
     '_enter': '0af98c0dd4a6',
-    '_close_position': '4b0eb1d47e12',
+    '_close_position': 'd21f3c6f4731',
     '_check_price_exit': 'b91520f789d6',
     '_volume_allows': 'fc606cc12b42',
-    '_open_trade': '78727e97190a',
+    '_open_trade': 'c090df5e43f7',
     '_entry_mismatch': '491e1b8f7a62',
     '_exit_mismatch': '3170bece02e3',
     '_reconcile_existing': 'ea2661e84b7c',
-    '_combined': '3b728e38b5f0',
+    '_combined': 'e25ca9cc55ae',
     'ContinuationEngine._load': 'ed8470059295',
     'ContinuationEngine._commit': 'bdf7f64c3236',
     'ContinuationEngine.reconcile': 'a0b8b08f55cc',
     'ContinuationEngine.tick': 'fd527ae64468',
     'ContinuationEngine.reset_context': '02c662fd3917',
+    'ContinuationEngine.reset_contexts': '98473ac7731e',
     'backtest._qty_for': '9ef3aba343e7',
     'backtest._target_px': 'c994cdc3a3c9',
     'backtest._recovery_target_px': '5170ce406409',
@@ -387,8 +390,8 @@ def _close_position(session, rule_price, reason, quote, config, exit_t=None):
         "exit_i": exit_i,
         "entry_t": position["entry_t"],
         "exit_t": exit_time,
-        "entry_px": round(position["entry"], 2),
-        "exit_px": round(fill, 2),
+        "entry_px": _price_out(position["entry"]),
+        "exit_px": _price_out(fill),
         "side": "long" if sign > 0 else "short",
         "key": "wt",
         "total_qty": qty,
@@ -400,7 +403,7 @@ def _close_position(session, rule_price, reason, quote, config, exit_t=None):
         "capital_used": round(abs(position["entry"] * qty), 2),
         "wt_val": position.get("wt_val"),
         "pending_after": round(session["recovery_pending"], 2),
-        "entries_detail": [{"t": position["entry_t"], "px": round(position["entry"], 2), "qty": qty}],
+        "entries_detail": [{"t": position["entry_t"], "px": _price_out(position["entry"]), "qty": qty}],
         "trigger_level": position.get("level"),
         "signal_buffer": position.get("buffer"),
         "origin": position.get("origin", "ltp"),
@@ -425,6 +428,23 @@ def _close_position(session, rule_price, reason, quote, config, exit_t=None):
         "status": "closed", "updated_at": exit_time, "origin": "ltp_exit",
     }
     return trade
+
+
+def _price_out(value):
+    """Presentation precision for a fill price.
+
+    Forex quotes carry six decimals (1.079914); rounding a fill to 2 decimals
+    loses the level entirely (1.08). Keep six significant decimals for small
+    prices, two for ordinary ones, and never invent precision that the source
+    did not have. The exact value stays in ``entry_exact``/``exit_exact``.
+    """
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return value
+    if not math.isfinite(number):
+        return value
+    return round(number, 6) if abs(number) < 100 else round(number, 2)
 
 
 def _check_price_exit(session, quote, config):
@@ -491,7 +511,7 @@ def _open_trade(session, config, valuation=None):
     trade = {
         "entry_id": position["entry_id"], "signal_id": position["entry_id"],
         "valid_t": position.get("valid_t", ""), "entry_i": entry_i, "exit_i": exit_i,
-        "entry_t": position["entry_t"], "exit_t": "", "entry_px": round(position["entry"], 2),
+        "entry_t": position["entry_t"], "exit_t": "", "entry_px": _price_out(position["entry"]),
         "exit_px": "", "side": "long" if sign > 0 else "short", "key": "wt",
         "total_qty": qty, "pnl": round(net, 2),
         "pnl_pct": round(net / abs(position["entry"] * qty) * 100, 2) if position["entry"] and qty else 0,
@@ -499,7 +519,7 @@ def _open_trade(session, config, valuation=None):
         "bars": max(0, exit_i - int(entry_i)) if entry_i is not None else 0,
         "perfect": position.get("perfect"), "capital_used": round(abs(position["entry"] * qty), 2),
         "wt_val": position.get("wt_val"), "pending_after": round(session["recovery_pending"], 2),
-        "entries_detail": [{"t": position["entry_t"], "px": round(position["entry"], 2), "qty": qty}],
+        "entries_detail": [{"t": position["entry_t"], "px": _price_out(position["entry"]), "qty": qty}],
         "origin": position.get("origin"), "entry_kind": position.get("entry_kind"),
         "entry_rule_price": position.get("entry_rule_price"), "ltp_at_entry": position.get("ltp_at_entry"),
         "trigger_level": position.get("level"), "signal_buffer": position.get("buffer"),
@@ -666,6 +686,9 @@ def _combined(session, quote=None):
         return None
     result = continuation_view(raw, "simple")
     result.pop("continuation_state", None)
+    # Read-only recalculated Backtest history for comparison with the persistent
+    # ledger. It is presentation data only and never drives entries or exits.
+    result["backtest_trades"] = copy.deepcopy(result.get("trades", []))
     closed = copy.deepcopy(session.get("trades", []))
     open_trade, estimated, valuation_time, valuation_price = _open_trade(session, session["config"])
     trades = closed + ([open_trade] if open_trade else [])
@@ -695,6 +718,20 @@ def _combined(session, quote=None):
         "last_tick": copy.deepcopy(session.get("last_tick")),
         "last_resync": copy.deepcopy(session.get("last_resync")),
     })
+    # Publish the persistent ledger's own decision for each displayed signal.
+    # Without this the browser can only guess, and a signal the engine already
+    # consumed (or filtered) looks like a fresh crossed level that never fills.
+    monitor = result.get("in_process")
+    if isinstance(monitor, dict):
+        for signal in monitor.get("signals") or []:
+            if not isinstance(signal, dict):
+                continue
+            signal_id = signal.get("signal_id")
+            state = _signal_state(session, signal_id) if signal_id else {}
+            if state.get("status"):
+                signal["signal_state"] = state["status"]
+                if state.get("updated_at"):
+                    signal["signal_state_at"] = state["updated_at"]
     quote = quote or session.get("last_tick") or {}
     if quote:
         c.update({
@@ -802,6 +839,44 @@ class ContinuationEngine:
                 "previous_closed_trades": len(previous.get("trades", [])),
                 "had_open_position": previous.get("position") is not None,
             }
+
+    def reset_contexts(self, configs):
+        """Atomically remove an explicit set of contexts; never clear unrelated stores."""
+        if not isinstance(configs, list) or not 1 <= len(configs) <= 50:
+            raise ContinuationError("Select between 1 and 50 symbol+TF contexts for Common reset.")
+        targets = []
+        seen = set()
+        for config in configs:
+            if not isinstance(config, dict):
+                raise ContinuationError("Every Common reset target must be a symbol+TF config object.")
+            symbol = str(config.get("symbol") or "").strip().upper()
+            interval = str(config.get("interval") or "").strip()
+            if not symbol or not interval:
+                raise ContinuationError("Every Common reset target requires an exact symbol and timeframe.")
+            key = context_key(config)
+            if key in seen:
+                raise ContinuationError("Duplicate symbol+TF contexts are not allowed in Select all reset: %s · %s" % (symbol, interval))
+            seen.add(key)
+            targets.append((key, symbol, interval))
+        with self.lock:
+            self._require_storage()
+            working = copy.deepcopy(self._state)
+            results = []
+            removed_count = 0
+            for key, symbol, interval in targets:
+                previous = working["sessions"].pop(key, None)
+                removed = previous is not None
+                removed_count += int(removed)
+                results.append({
+                    "symbol": symbol, "interval": interval, "removed": removed,
+                    "previous_closed_trades": len(previous.get("trades", [])) if previous else 0,
+                    "had_open_position": previous.get("position") is not None if previous else False,
+                })
+            # A no-op reset is also a no-write operation, preserving the file bytes.
+            if removed_count:
+                self._commit(working)
+            return {"removed": removed_count > 0, "requested_count": len(targets),
+                    "removed_count": removed_count, "results": results}
 
     def reconcile(self, raw, config, resync=False, resync_reason="manual"):
         if not ltp_supported(config):

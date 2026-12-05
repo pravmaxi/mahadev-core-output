@@ -28,7 +28,12 @@ LAST_BACKTEST_CACHE = {"data": None, "ts": 0}
 CONTINUATION_FETCH_LOCK = threading.Lock()
 CONTINUATION_STATE_LOCK = threading.RLock()
 CONTINUATION_STOP_EPOCH = 0
-CONTINUATION_ACTIVE = None  # {epoch, key, symbol}; explicit successful-run context
+CONTINUATION_ACTIVE = None  # Legacy one-symbol API: {epoch, key, symbol}.
+CONTINUATION_ACTIVE_MANY = {}  # Portfolio API: independent key -> active context.
+# Live progress for a running portfolio scan. The scan owns a Yahoo fetch per
+# symbol and can take minutes, so the page polls this instead of showing a
+# spinner with no evidence of movement.
+CONTINUATION_PORTFOLIO_PROGRESS = {}
 SCANNER_JOBS = {}
 DATA_DIR = Path(__file__).resolve().parent / 'data' / 'research'
 DATA_DIR.mkdir(parents=True, exist_ok=True)
@@ -40,6 +45,8 @@ PREVIEW_ORDERS_FILE = DATA_DIR / 'order_preview_messages.json'
 PREVIEW_ORDERS_LOCK = threading.Lock()
 PAPER_PREVIEW_FILE = DATA_DIR / 'continuation_paper_preview.json'
 PAPER_PREVIEW_LOCK = threading.Lock()
+CONTINUATION_SYMBOLS_FILE = DATA_DIR / 'continuation_symbols.json'
+CONTINUATION_SYMBOLS_LOCK = threading.Lock()
 CONTINUATION_ENGINE = ContinuationEngine(DATA_DIR / 'continuation_ledger.json')
 FNO_SYMBOLS_FALLBACK = ["HAL.NS", "WIPRO.NS", "RELIANCE.NS", "TCS.NS", "INFY.NS", "SBIN.NS", "TATAMOTORS.NS", "VOLTAS.NS", "HDFCBANK.NS", "ICICIBANK.NS"]
 
@@ -640,9 +647,165 @@ def _continuation_quote(symbol, volume_start=None):
 
 
 def _continuation_active_matches(active):
-    return (CONTINUATION_ACTIVE is not None and
-            CONTINUATION_ACTIVE.get("epoch") == active.get("epoch") == CONTINUATION_STOP_EPOCH and
-            CONTINUATION_ACTIVE.get("key") == active.get("key"))
+    current = (CONTINUATION_ACTIVE_MANY.get(active.get("key")) if active.get("portfolio")
+               else CONTINUATION_ACTIVE)
+    return (current is not None and
+            current.get("epoch") == active.get("epoch") == CONTINUATION_STOP_EPOCH and
+            current.get("key") == active.get("key"))
+
+
+def _clear_continuation_active(active):
+    global CONTINUATION_ACTIVE
+    if active.get("portfolio"):
+        if _continuation_active_matches(active):
+            CONTINUATION_ACTIVE_MANY.pop(active.get("key"), None)
+    elif _continuation_active_matches(active):
+        CONTINUATION_ACTIVE = None
+
+
+def _continuation_row_exchange(row, symbol):
+    """Display/save metadata only; never append a suffix to a Yahoo ^index."""
+    if "exchange" in row and row.get("exchange") is not None:
+        exchange = row.get("exchange")
+        if not isinstance(exchange, str) or exchange not in {"", ".NS", ".BO", "_FX"}:
+            raise ContinuationError("Unsupported watchlist exchange for %s." % symbol)
+        return exchange
+    value = str(symbol or "").upper()
+    if value.endswith(".NS") or value in {"^NSEI", "^NSEBANK"} or value.startswith("^CNX"):
+        return ".NS"
+    if value.endswith(".BO") or value == "^BSESNX":
+        return ".BO"
+    if value.endswith("=X"):
+        return "_FX"
+    return ""
+
+
+# Settings a single symbol row may override without touching any other symbol.
+# Identity fields (symbol/interval) are always taken from the row itself.
+CONTINUATION_OVERRIDE_KEYS = frozenset({
+    "capital", "position_pct", "position_amount", "fixed_qty", "sizing_mode",
+    "commission_pct", "slippage_pct", "buffer_pts", "wait_bars",
+    "profit_target_mode", "profit_target_value", "profit_target_pct", "stop_loss_pct",
+    "exit_on_opposite", "side_mode", "strategy_mode", "multiplier_type", "base_qty",
+    "max_levels", "trailing_enabled", "trailing_start_pct", "trailing_step_pct",
+    "trailing_tighten_enabled", "trailing_tighten_at", "trailing_tighten_step",
+    "allow_already_triggered", "already_triggered_max_pct",
+    "recovery_enabled", "recovery_cumulative", "recovery_buffer_amount",
+    "recovery_trail_enabled", "recovery_trail_premium", "recovery_trail_step",
+    "vol_filter_enabled", "vol_mult", "vol_lookback",
+    "wt_filter_enabled", "wt_buy_max", "wt_sell_min",
+    "htf_filter_enabled", "rsi_filter_enabled", "rsi_period",
+    "indicators", "params", "wt_pending_rule", "heikin_ashi",
+})
+
+
+def _continuation_portfolio_configs(body):
+    """Validate shared strategy settings plus independent symbol/timeframe rows."""
+    rows = body.get("symbols")
+    if not isinstance(rows, list) or not 1 <= len(rows) <= 50:
+        raise ContinuationError("Choose between 1 and 50 symbol/timeframe rows.")
+    shared = {k: copy.deepcopy(v) for k, v in body.items() if k not in
+              ("symbols", "resync_persistent", "resync_reason", "stop_epoch")}
+    configs, identities = [], set()
+    allowed_intervals = {"1m", "2m", "5m", "15m", "30m", "60m", "90m", "1h",
+                         "4h", "1d", "5d", "1wk", "1mo", "3mo"}
+    for row in rows:
+        if not isinstance(row, dict):
+            raise ContinuationError("Every portfolio row must contain symbol and interval.")
+        symbol = str(row.get("symbol") or "").strip().upper()
+        interval = str(row.get("interval") or row.get("tf") or "").strip()
+        if not symbol or len(symbol) > 100 or any(ch.isspace() for ch in symbol):
+            raise ContinuationError("Every portfolio row needs a valid symbol.")
+        _continuation_row_exchange(row, symbol)  # Optional UI metadata; excluded from strategy config.
+        if interval not in allowed_intervals:
+            raise ContinuationError("Unsupported timeframe for %s: %s" % (symbol, interval or "missing"))
+        if symbol in identities:
+            raise ContinuationError("Duplicate symbol row: %s. Use one timeframe per symbol." % symbol)
+        identities.add(symbol)
+        cfg = copy.deepcopy(shared)
+        # Optional per-symbol overrides. They are merged under the same
+        # validation as shared settings, so a row can change its own quantity or
+        # exits without affecting any other symbol. Arbitrary keys are rejected.
+        overrides = row.get("overrides")
+        if overrides is not None:
+            if not isinstance(overrides, dict) or len(overrides) > 80:
+                raise ContinuationError("Per-symbol settings for %s must be an object." % symbol)
+            unknown = sorted(key for key in overrides
+                             if key not in CONTINUATION_OVERRIDE_KEYS)
+            if unknown:
+                raise ContinuationError("Unsupported per-symbol setting(s) for %s: %s"
+                                        % (symbol, ", ".join(unknown[:5])))
+            for key, value in overrides.items():
+                if isinstance(value, dict):
+                    merged = dict(cfg.get(key) or {}) if isinstance(cfg.get(key), dict) else {}
+                    merged.update(copy.deepcopy(value))
+                    cfg[key] = merged
+                else:
+                    cfg[key] = copy.deepcopy(value)
+        cfg.update(symbol=symbol, interval=interval)
+        configs.append(cfg)
+    return configs
+
+
+def _continuation_symbols_document(rows):
+    return {"version": 1, "purpose": "continuation_saved_symbol_timeframe_rows",
+            "saved_at_utc": datetime.now(timezone.utc).isoformat(), "rows": rows}
+
+
+def _continuation_symbols_save(rows):
+    contents = json.dumps(_continuation_symbols_document(rows), ensure_ascii=False,
+                          indent=2, allow_nan=False)
+    temp_name = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8",
+                                         dir=CONTINUATION_SYMBOLS_FILE.parent,
+                                         prefix=".continuation_symbols_", suffix=".tmp",
+                                         delete=False) as handle:
+            temp_name = handle.name
+            handle.write(contents + "\n")
+        os.replace(temp_name, CONTINUATION_SYMBOLS_FILE)
+    finally:
+        if temp_name:
+            try: os.unlink(temp_name)
+            except OSError: pass
+
+
+@research_bp.route("/api/continuation/symbols", methods=["GET", "POST"])
+def api_continuation_symbols():
+    """Saved Continuation watchlist; separate from Paper Trading allocations."""
+    with CONTINUATION_SYMBOLS_LOCK:
+        if request.method == "GET":
+            try:
+                with CONTINUATION_SYMBOLS_FILE.open(encoding="utf-8") as handle:
+                    document = json.load(handle)
+                if not isinstance(document, dict) or not isinstance(document.get("rows"), list):
+                    raise ValueError("invalid Continuation symbol file")
+                return jsonify({"ok": True, "rows": document["rows"],
+                                "saved_at_utc": document.get("saved_at_utc")})
+            except FileNotFoundError:
+                return jsonify({"ok": True, "rows": [], "saved_at_utc": None})
+            except (OSError, UnicodeError, ValueError) as exc:
+                return jsonify({"ok": False, "error": str(exc)}), 500
+        body = request.get_json(silent=True) or {}
+        rows = body.get("rows")
+        if not isinstance(rows, list) or len(rows) > 50:
+            return jsonify({"ok": False, "error": "Locked rows must be a list of at most 50 rows."}), 400
+        try:
+            configs = _continuation_portfolio_configs({"symbols": rows}) if rows else []
+            saved = []
+            for cfg, row in zip(configs, rows):
+                entry = {"symbol": cfg["symbol"], "interval": cfg["interval"], "locked": True,
+                         "exchange": _continuation_row_exchange(row, cfg["symbol"])}
+                # Per-symbol overrides are saved with their row so a re-scan or a
+                # browser reset restores the same quantity/exits for that symbol.
+                overrides = row.get("overrides")
+                if isinstance(overrides, dict) and overrides:
+                    entry["overrides"] = copy.deepcopy(overrides)
+                saved.append(entry)
+            _continuation_symbols_save(saved)
+            return jsonify({"ok": True, "rows": saved, "count": len(saved)})
+        except (ContinuationError, OSError, TypeError, ValueError) as exc:
+            return jsonify({"ok": False, "error": str(exc)}), 400
 
 
 @research_bp.route("/api/continuation/stop", methods=["POST"])
@@ -652,24 +815,28 @@ def api_continuation_stop():
     with CONTINUATION_STATE_LOCK:
         CONTINUATION_STOP_EPOCH += 1
         CONTINUATION_ACTIVE = None
+        CONTINUATION_ACTIVE_MANY.clear()
         epoch = CONTINUATION_STOP_EPOCH
     return jsonify({"ok": True, "stopped": True, "epoch": epoch})
 
 
 @research_bp.route("/api/continuation/reset", methods=["POST"])
 def api_continuation_reset():
-    """Stop and atomically clear one symbol context, never unrelated stores."""
+    """Stop and atomically clear one context or an explicit Select-all set."""
     global CONTINUATION_STOP_EPOCH, CONTINUATION_ACTIVE
     body = request.get_json(silent=True) or {}
+    reset_all = body.get("reset_all") is True
     try:
         # Serialize with scan/LTP commit gates. If their commit wins the lock,
         # reset removes it afterwards; otherwise their epoch check fails closed.
         with CONTINUATION_STATE_LOCK:
             CONTINUATION_STOP_EPOCH += 1
             CONTINUATION_ACTIVE = None
+            CONTINUATION_ACTIVE_MANY.clear()
             epoch = CONTINUATION_STOP_EPOCH
-            outcome = CONTINUATION_ENGINE.reset_context(body)
-        return jsonify({"ok": True, "reset": True, "epoch": epoch,
+            outcome = (CONTINUATION_ENGINE.reset_contexts(body.get("contexts")) if reset_all
+                       else CONTINUATION_ENGINE.reset_context(body))
+        return jsonify({"ok": True, "reset": True, "reset_all": reset_all, "epoch": epoch,
                         "symbol": str(body.get("symbol") or "").strip().upper(), **outcome})
     except ContinuationError as exc:
         return jsonify({"ok": False, "error": str(exc),
@@ -927,7 +1094,7 @@ def api_continuation_order_preview():
                     # replay unrelated closed history.
                     paper_state = _paper_preview_load()
                     if paper_state.get('enabled'):
-                        paper_position = paper_state.get('position')
+                        paper_position = _paper_preview_position(paper_state, symbol)
                         current_trade = next(iter(current.values()), None)
                         paper_order = None
                         if paper_position:
@@ -990,12 +1157,28 @@ def api_continuation_order_preview():
 
 def _paper_preview_empty():
     return {
-        'version': 2, 'generation': 0, 'enabled': False, 'symbol': None, 'start_mode': 'new_only',
+        'version': 3, 'generation': 0, 'enabled': False, 'symbol': None, 'start_mode': 'new_only',
         'seen': [], 'ignored_ids': [], 'processed_ids': [], 'processed_messages': [],
-        'position': None, 'orders': [], 'closed': [], 'audit': [],
-        'last_ltp': None, 'last_quote_time': None, 'last_quote_received_at': None,
+        'positions': {}, 'position': None, 'orders': [], 'closed': [], 'audit': [],
+        'quotes': {}, 'last_ltp': None, 'last_quote_time': None, 'last_quote_received_at': None,
         'last_tick_processed': 0,
     }
+
+
+def _paper_preview_sync_legacy_position(state):
+    """Keep the old single-position response field for saved UI/API compatibility."""
+    positions = state.get('positions') or {}
+    preferred = positions.get(state.get('symbol'))
+    state['position'] = preferred or (next(iter(positions.values())) if len(positions) == 1 else None)
+    return state
+
+
+def _paper_preview_position(state, symbol):
+    positions = state.get('positions')
+    if isinstance(positions, dict):
+        return positions.get(symbol)
+    legacy = state.get('position')
+    return legacy if legacy and str(legacy.get('symbol') or state.get('symbol')).upper() == symbol else None
 
 
 def _paper_preview_load():
@@ -1004,7 +1187,7 @@ def _paper_preview_load():
             state = json.load(f)
     except FileNotFoundError:
         return _paper_preview_empty()
-    if (not isinstance(state, dict) or state.get('version') not in (1, 2) or
+    if (not isinstance(state, dict) or state.get('version') not in (1, 2, 3) or
             not isinstance(state.get('seen'), list) or not isinstance(state.get('closed'), list) or
             not isinstance(state.get('audit'), list)):
         raise ValueError('invalid paper state')
@@ -1019,18 +1202,26 @@ def _paper_preview_load():
     ignored = state.get('ignored_ids')
     if not isinstance(ignored, list):
         ignored = [mid for mid in state['seen'] if mid not in set(processed)]
+    positions = state.get('positions') if isinstance(state.get('positions'), dict) else {}
+    if not positions and isinstance(state.get('position'), dict):
+        legacy = state['position']
+        symbol = str(legacy.get('symbol') or state.get('symbol') or '').strip().upper()
+        if symbol:
+            positions = {symbol: legacy}
     state.update({
-        'version': 2, 'generation': int(state.get('generation') or 0),
+        'version': 3, 'generation': int(state.get('generation') or 0),
         'processed_ids': processed, 'ignored_ids': list(dict.fromkeys(ignored)),
         'processed_messages': processed_messages,
         'orders': state.get('orders') if isinstance(state.get('orders'), list) else [],
         'start_mode': state.get('start_mode') or 'new_only',
+        'positions': positions,
+        'quotes': state.get('quotes') if isinstance(state.get('quotes'), dict) else {},
         'last_ltp': state.get('last_ltp'), 'last_quote_time': state.get('last_quote_time'),
         'last_quote_received_at': state.get('last_quote_received_at'),
         'last_tick_processed': int(state.get('last_tick_processed') or 0),
     })
     state['seen'] = list(dict.fromkeys(list(state['seen']) + processed + state['ignored_ids']))
-    return state
+    return _paper_preview_sync_legacy_position(state)
 
 
 def _paper_preview_pending_load():
@@ -1127,30 +1318,32 @@ def _paper_preview_merge_processed(state):
 
 
 def _paper_preview_summary(state):
-    position = state.get('position')
     unrealized = 0.0
-    if position:
-        ltp = position.get('ltp', state.get('last_ltp'))
+    for symbol, position in (state.get('positions') or {}).items():
+        quote = (state.get('quotes') or {}).get(symbol) or {}
+        ltp = quote.get('ltp', position.get('ltp'))
         if isinstance(ltp, (int, float)) and math.isfinite(ltp) and ltp > 0:
+            position['ltp'] = ltp
             direction = 1 if position['side'] == 'BUY' else -1
-            unrealized = (ltp - position['entry_price']) * position['quantity'] * direction
-            position['unrealized_pnl'] = round(unrealized, 4)
+            pnl = (ltp - position['entry_price']) * position['quantity'] * direction
+            unrealized += pnl
+            position['unrealized_pnl'] = round(pnl, 4)
             notional = position['entry_price'] * position['quantity']
-            position['unrealized_pct'] = round(unrealized / notional * 100, 6) if notional else 0.0
+            position['unrealized_pct'] = round(pnl / notional * 100, 6) if notional else 0.0
         else:
             position['unrealized_pnl'] = None
             position['unrealized_pct'] = None
     realized = sum(float(t.get('pnl') or 0) for t in state['closed'])
     orders = state['orders']
     state['summary'] = {
-        'open_positions': 1 if position else 0,
+        'open_positions': len(state.get('positions') or {}),
         'unrealized_pnl': round(unrealized, 4),
         'realized_pnl': round(realized, 4),
         'filled_orders': sum(1 for o in orders if o.get('status') == 'FILLED'),
         'open_orders': sum(1 for o in orders if o.get('status') == 'OPEN'),
         'processed_messages': len(state['processed_messages']),
     }
-    return state
+    return _paper_preview_sync_legacy_position(state)
 
 
 def _paper_preview_process_message(state, message, price, now, quote_time):
@@ -1173,9 +1366,10 @@ def _paper_preview_process_message(state, message, price, now, quote_time):
                                   'processed_at_utc': now, 'order_id': None})
         return
     action, side = message.get('action'), message.get('side')
+    symbol = str(message.get('symbol') or '').strip().upper()
     qty = message.get('quantity')
     order = {
-        'id': 'JP' + mid[:20].upper(), 'message_id': mid, 'symbol': state['symbol'],
+        'id': 'JP' + mid[:20].upper(), 'message_id': mid, 'symbol': symbol,
         'action': action, 'side': side, 'quantity': qty, 'signal_quantity': qty,
         'order_type': 'MARKET', 'status': 'REJECTED', 'fill_price': None, 'ltp': price,
         'signal_or_exit_time': message.get('signal_or_exit_time'),
@@ -1185,23 +1379,26 @@ def _paper_preview_process_message(state, message, price, now, quote_time):
     outcome = 'rejected: unsupported preview message'
     valid_qty = (not isinstance(qty, bool) and isinstance(qty, (int, float)) and
                  math.isfinite(qty) and qty > 0)
-    if message.get('source') != 'trades' or message.get('simulation_only') is not True:
+    if not symbol:
+        outcome = 'rejected: message symbol is missing'
+    elif message.get('source') != 'trades' or message.get('simulation_only') is not True:
         outcome = 'rejected: not a simulated Trades preview'
     elif action == 'SIMULATED OPEN':
-        if state.get('position'):
-            outcome = 'rejected: position already open'
+        if _paper_preview_position(state, symbol):
+            outcome = 'rejected: position already open for ' + symbol
         elif side not in ('BUY', 'SELL') or not valid_qty:
             outcome = 'rejected: invalid side or quantity'
         else:
             order.update(status='FILLED', fill_price=price, fill_time_utc=now)
-            state['position'] = {
-                'symbol': state['symbol'], 'side': side, 'quantity': qty,
+            state['positions'][symbol] = {
+                'symbol': symbol, 'side': side, 'quantity': qty,
                 'entry_price': price, 'entry_time_utc': now, 'entry_quote_time': quote_time,
                 'entry_message_id': mid, 'entry_order_id': order['id'], 'ltp': price,
             }
+            _paper_preview_sync_legacy_position(state)
             outcome = 'filled: paper position opened'
     elif action == 'SIMULATED EXIT':
-        position = state.get('position')
+        position = _paper_preview_position(state, symbol)
         if not position:
             outcome = 'rejected: no paper position'
         elif side != ('SELL' if position['side'] == 'BUY' else 'BUY'):
@@ -1217,7 +1414,8 @@ def _paper_preview_process_message(state, message, price, now, quote_time):
                 'exit_quote_time': quote_time, 'exit_message_id': mid,
                 'exit_order_id': order['id'], 'pnl': round(pnl, 4),
             })
-            state['position'] = None
+            state['positions'].pop(symbol, None)
+            _paper_preview_sync_legacy_position(state)
             outcome = 'filled: paper position closed'
     order['outcome'] = outcome
     state['orders'].insert(0, order)
@@ -1263,15 +1461,13 @@ def api_continuation_paper_preview():
                 state['last_tick_processed'] = 0
                 _paper_preview_save(state)
             elif operation == 'start':
-                symbol = body.get('symbol')
+                raw_symbol = body.get('symbol')
+                symbol = str(raw_symbol or state.get('symbol') or '').strip().upper()
+                if len(symbol) > 100 or any(ch.isspace() for ch in symbol):
+                    return jsonify({'ok': False, 'error': 'Invalid optional primary symbol.'}), 400
                 start_mode = body.get('start_mode', 'new_only')
-                if not isinstance(symbol, str) or not symbol.strip() or len(symbol) > 100:
-                    return jsonify({'ok': False, 'error': 'A symbol is required.'}), 400
                 if start_mode not in ('new_only', 'process_existing'):
                     return jsonify({'ok': False, 'error': 'Choose Only new signals or Process existing signals.'}), 400
-                symbol = symbol.strip().upper()
-                if state.get('position') and state.get('symbol') != symbol:
-                    return jsonify({'ok': False, 'error': 'Paper position is still open for another symbol; do not switch symbols.'}), 409
                 if state.get('enabled'):
                     return jsonify({'ok': False, 'error': 'Paper preview is already running; stop it before restarting.'}), 409
                 _paper_preview_merge_processed(state)
@@ -1282,7 +1478,7 @@ def api_continuation_paper_preview():
                 ignored = set() if start_mode == 'process_existing' else set(state['ignored_ids'])
                 if start_mode == 'new_only':
                     ignored.update(m['id'] for m in messages)
-                state.update(enabled=True, symbol=symbol, start_mode=start_mode,
+                state.update(enabled=True, symbol=symbol or None, start_mode=start_mode,
                              ignored_ids=list(ignored), last_tick_processed=0)
                 state['seen'] = list(dict.fromkeys(list(state['seen']) + list(ignored) + list(state['processed_ids'])))
                 _paper_preview_save(state)
@@ -1290,18 +1486,38 @@ def api_continuation_paper_preview():
                 processed_this_tick = []
                 if not state.get('enabled'):
                     return jsonify({'ok': False, 'error': 'Paper preview is stopped.'}), 409
-                if str(body.get('symbol') or '').upper() != state.get('symbol'):
-                    return jsonify({'ok': False, 'error': 'Paper symbol differs from the scan symbol; stop and review.'}), 409
-                price = body.get('ltp')
-                if isinstance(price, bool) or not isinstance(price, (int, float)) or not math.isfinite(price) or price <= 0:
-                    return jsonify({'ok': False, 'error': 'A positive quote is required; no messages were consumed.'}), 400
+                raw_quotes = body.get('quotes')
+                if raw_quotes is None:
+                    raw_quotes = {str(body.get('symbol') or state.get('symbol') or '').strip().upper(): {
+                        'ltp': body.get('ltp'), 'quote_time': body.get('quote_time'),
+                        'quote_received_at': body.get('quote_received_at'),
+                    }}
+                if not isinstance(raw_quotes, dict):
+                    return jsonify({'ok': False, 'error': 'Quotes must be keyed by symbol; no messages were consumed.'}), 400
                 now = datetime.now(timezone.utc).isoformat()
-                quote_time = body.get('quote_time') if isinstance(body.get('quote_time'), str) else None
-                received = body.get('quote_received_at') if isinstance(body.get('quote_received_at'), str) else now
-                state.update(last_ltp=price, last_quote_time=quote_time, last_quote_received_at=received,
-                             last_tick_processed=0)
-                if state.get('position'):
-                    state['position']['ltp'] = price
+                valid_quotes = {}
+                for raw_symbol, raw_quote in raw_quotes.items():
+                    symbol = str(raw_symbol or '').strip().upper()
+                    quote = raw_quote if isinstance(raw_quote, dict) else {'ltp': raw_quote}
+                    price = quote.get('ltp')
+                    if (not symbol or quote.get('ltp_status') not in (None, 'ok') or
+                            isinstance(price, bool) or not isinstance(price, (int, float)) or
+                            not math.isfinite(price) or price <= 0):
+                        continue  # Never fill this symbol at another symbol's price.
+                    valid_quotes[symbol] = {
+                        **copy.deepcopy(quote), 'ltp': price,
+                        'quote_time': quote.get('quote_time') if isinstance(quote.get('quote_time'), str) else None,
+                        'quote_received_at': quote.get('quote_received_at') if isinstance(quote.get('quote_received_at'), str) else now,
+                    }
+                if not valid_quotes:
+                    return jsonify({'ok': False, 'error': 'A positive same-symbol quote is required; no messages were consumed.'}), 400
+                primary = valid_quotes.get(state.get('symbol')) or next(iter(valid_quotes.values()))
+                state.update(last_ltp=primary['ltp'], last_quote_time=primary['quote_time'],
+                             last_quote_received_at=primary['quote_received_at'], last_tick_processed=0)
+                state['quotes'].update(valid_quotes)
+                for symbol, position in state['positions'].items():
+                    if symbol in valid_quotes:
+                        position['ltp'] = valid_quotes[symbol]['ltp']
                 _paper_preview_merge_processed(state)
                 audit_by_id = {a.get('id'): a for a in state['audit'] if isinstance(a, dict)}
                 orders_by_message = {o.get('message_id'): o for o in state['orders'] if isinstance(o, dict)}
@@ -1334,9 +1550,12 @@ def api_continuation_paper_preview():
                                 recorded.add(mid)
                             state['last_tick_processed'] += 1
                             continue
-                        if mid in ignored or message.get('symbol') != state['symbol']:
-                            continue  # baseline backlog and other symbols remain pending
-                        _paper_preview_process_message(state, message, price, now, quote_time)
+                        symbol = str(message.get('symbol') or '').strip().upper()
+                        quote = valid_quotes.get(symbol)
+                        if mid in ignored or quote is None:
+                            continue  # Backlog or a symbol without a fresh same-symbol quote.
+                        _paper_preview_process_message(state, message, quote['ltp'], now,
+                                                       quote['quote_time'])
                         processed_this_tick.append(copy.deepcopy(state['processed_messages'][0]))
                         processed.add(mid)
                         recorded.add(mid)
@@ -1409,6 +1628,7 @@ def api_backtest_run():
 
 def _api_backtest_run_impl(body=None, continuation_active=None):
     global CONTINUATION_ACTIVE
+    continuation_request = continuation_active is not None
     body = body if body is not None else (request.get_json(silent=True) or {})
     try:
         res = backtest.run(
@@ -1466,10 +1686,10 @@ def _api_backtest_run_impl(body=None, continuation_active=None):
             vol_filter_enabled = bool(body.get("vol_filter_enabled", False)),
             vol_mult           = float(body.get("vol_mult", 1.5)),
             vol_lookback       = int(body.get("vol_lookback", 20)),
-            include_in_process = request.path.endswith("/continuation/run"),
+            include_in_process = continuation_request,
         )
         if res.get("ok"):
-            if request.path.endswith("/continuation/run"):
+            if continuation_request:
                 monitor = res.get("in_process") or {}
                 volume_start = monitor.get("forming_bar_t") if body.get("vol_filter_enabled") else None
                 # Do not start another Yahoo request after Stop while a scan was
@@ -1500,7 +1720,7 @@ def _api_backtest_run_impl(body=None, continuation_active=None):
                                 if key in scan_tick
                             }
                     except ContinuationPersistenceError as exc:
-                        CONTINUATION_ACTIVE = None
+                        _clear_continuation_active(continuation_active)
                         return jsonify({"ok": False, "error": str(exc), "persistence_error": True}), 500
                     res["continuation"].update(quote)
                     res["continuation"]["server_active"] = True
@@ -1508,18 +1728,178 @@ def _api_backtest_run_impl(body=None, continuation_active=None):
                     res["continuation"]["in_process_json"] = _save_in_process_snapshot(res, body)
             else:
                 LAST_BACKTEST_CACHE.update({"data": res, "ts": time.time()})
-        elif request.path.endswith("/continuation/run"):
+        elif continuation_request:
             with CONTINUATION_STATE_LOCK:
                 if continuation_active is not None and _continuation_active_matches(continuation_active):
-                    CONTINUATION_ACTIVE = None
+                    _clear_continuation_active(continuation_active)
         return jsonify(res)
     except Exception as e:
-        if request.path.endswith("/continuation/run"):
+        if continuation_request:
             with CONTINUATION_STATE_LOCK:
                 if continuation_active is not None and _continuation_active_matches(continuation_active):
-                    CONTINUATION_ACTIVE = None
+                    _clear_continuation_active(continuation_active)
         import traceback; traceback.print_exc()
         return jsonify({"ok": False, "error": str(e)})
+
+
+@research_bp.route("/api/continuation/portfolio/restore", methods=["POST"])
+def api_continuation_portfolio_restore():
+    body = request.get_json(silent=True) or {}
+    try:
+        configs = _continuation_portfolio_configs(body)
+        results = []
+        with CONTINUATION_STATE_LOCK:
+            for cfg in configs:
+                key = context_key(cfg)
+                data = CONTINUATION_ENGINE.restore(cfg)
+                active = CONTINUATION_ACTIVE_MANY.get(key)
+                if data:
+                    data["continuation"]["server_active"] = bool(
+                        active and active.get("epoch") == CONTINUATION_STOP_EPOCH)
+                results.append({"key": key, "symbol": cfg["symbol"],
+                                "interval": cfg["interval"], "ok": data is not None,
+                                "data": data,
+                                "error": None if data else "No persisted ledger for this symbol/timeframe."})
+        response = jsonify({"ok": True, "results": results})
+        response.headers["Cache-Control"] = "no-store"
+        return response
+    except ContinuationError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+
+
+@research_bp.route("/api/continuation/portfolio/run", methods=["POST"])
+def api_continuation_portfolio_run():
+    """Run independent symbol+TF ledgers sequentially with shared strategy rules."""
+    body = request.get_json(silent=True) or {}
+    try:
+        configs = _continuation_portfolio_configs(body)
+    except ContinuationError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    results = []
+    started = time.time()
+    with CONTINUATION_STATE_LOCK:
+        CONTINUATION_PORTFOLIO_PROGRESS.clear()
+        CONTINUATION_PORTFOLIO_PROGRESS.update({
+            "busy": True, "started": started, "requested": len(configs),
+            "done": 0, "failed": 0, "current": None, "current_symbol": None,
+            "resync": body.get("resync_persistent") is True,
+            "total_seconds": None, "last_seconds": None,
+        })
+    with CONTINUATION_FETCH_LOCK:
+        with CONTINUATION_STATE_LOCK:
+            start_epoch = CONTINUATION_STOP_EPOCH
+        for position, cfg in enumerate(configs, start=1):
+            with CONTINUATION_STATE_LOCK:
+                CONTINUATION_PORTFOLIO_PROGRESS.update({
+                    "current": position, "current_symbol": cfg["symbol"],
+                    "current_interval": cfg["interval"], "elapsed": time.time() - started,
+                })
+            key = context_key(cfg)
+            with CONTINUATION_STATE_LOCK:
+                if start_epoch != CONTINUATION_STOP_EPOCH:
+                    results.append({"key": key, "symbol": cfg["symbol"],
+                                    "interval": cfg["interval"], "ok": False,
+                                    "stopped": True, "error": "Stopped before this symbol ran."})
+                    continue
+                active = {"epoch": start_epoch, "key": key,
+                          "symbol": cfg["symbol"], "interval": cfg["interval"],
+                          "portfolio": True,
+                          "resync": body.get("resync_persistent") is True,
+                          "resync_reason": body.get("resync_reason")}
+                CONTINUATION_ACTIVE_MANY[key] = dict(active)
+            response = _api_backtest_run_impl(cfg, active)
+            payload = response.get_json()
+            item = {"key": key, "symbol": cfg["symbol"], "interval": cfg["interval"],
+                    "ok": bool(payload and payload.get("ok")), "data": payload,
+                    "stopped": bool(payload and payload.get("stopped")),
+                    "error": None if payload and payload.get("ok") else (payload or {}).get("error")}
+            results.append(item)
+            with CONTINUATION_STATE_LOCK:
+                CONTINUATION_PORTFOLIO_PROGRESS.update({
+                    "done": position,
+                    "failed": sum(1 for entry in results if not entry.get("ok")),
+                    "elapsed": time.time() - started,
+                })
+    finished = time.time()
+    seconds = round(finished - started, 2)
+    with CONTINUATION_STATE_LOCK:
+        CONTINUATION_PORTFOLIO_PROGRESS.update({
+            "busy": False, "done": len(results), "current": None, "current_symbol": None,
+            "finished": finished, "total_seconds": seconds, "last_seconds": seconds,
+            "failed": sum(1 for item in results if not item.get("ok")),
+        })
+    return jsonify({"ok": any(item["ok"] for item in results), "results": results,
+                    "completed": sum(1 for item in results if item.get("data") is not None),
+                    "requested": len(configs), "seconds": seconds})
+
+
+@research_bp.route("/api/continuation/portfolio/progress", methods=["GET"])
+def api_continuation_portfolio_progress():
+    """Progress and timing for the running or most recent portfolio scan."""
+    with CONTINUATION_STATE_LOCK:
+        payload = dict(CONTINUATION_PORTFOLIO_PROGRESS)
+    if payload.get("finished"):
+        payload["finished_at"] = datetime.fromtimestamp(
+            payload["finished"], tz=timezone.utc).isoformat()
+    for key in ("started", "finished"):
+        if payload.get(key):
+            payload[key] = datetime.fromtimestamp(payload[key], tz=timezone.utc).isoformat()
+    if payload.get("busy"):
+        payload["elapsed"] = round(payload.get("elapsed") or 0, 1)
+    return jsonify(payload)
+
+
+@research_bp.route("/api/continuation/portfolio/ltp", methods=["POST"])
+def api_continuation_portfolio_ltp():
+    """Fetch and commit one independent quote for every requested active context."""
+    if not CONTINUATION_FETCH_LOCK.acquire(blocking=False):
+        return jsonify({"ok": False, "busy": True})
+    try:
+        body = request.get_json(silent=True) or {}
+        requested = set(body.get("keys") or [])
+        with CONTINUATION_STATE_LOCK:
+            epoch = CONTINUATION_STOP_EPOCH
+            active_items = [copy.deepcopy(active) for key, active in CONTINUATION_ACTIVE_MANY.items()
+                            if not requested or key in requested]
+        results = []
+        for active in active_items:
+            key = active["key"]
+            if active.get("epoch") != epoch:
+                continue
+            requirements = CONTINUATION_ENGINE.quote_requirements(key)
+            if not requirements:
+                with CONTINUATION_STATE_LOCK:
+                    _clear_continuation_active(active)
+                results.append({"key": key, "symbol": active["symbol"],
+                                "interval": active.get("interval"), "ok": False,
+                                "error": "No persisted full-scan state; run this symbol first."})
+                continue
+            quote = _continuation_quote(requirements["symbol"], requirements.get("volume_start"))
+            with CONTINUATION_STATE_LOCK:
+                if not _continuation_active_matches(active):
+                    results.append({"key": key, "symbol": active["symbol"],
+                                    "interval": active.get("interval"), "ok": True,
+                                    **quote, "processed": False, "changed": False,
+                                    "stopped": True, "reason": "stopped"})
+                    continue
+                try:
+                    outcome = CONTINUATION_ENGINE.tick(key, quote)
+                    results.append({"key": key, "symbol": active["symbol"],
+                                    "interval": active.get("interval"), "ok": True,
+                                    **quote, **outcome})
+                except ContinuationPersistenceError as exc:
+                    _clear_continuation_active(active)
+                    results.append({"key": key, "symbol": active["symbol"],
+                                    "interval": active.get("interval"), "ok": False,
+                                    **quote, "error": str(exc), "persistence_error": True})
+                except ContinuationError as exc:
+                    results.append({"key": key, "symbol": active["symbol"],
+                                    "interval": active.get("interval"), "ok": False,
+                                    **quote, "error": str(exc)})
+        return jsonify({"ok": True, "results": results,
+                        "stopped": not CONTINUATION_ACTIVE_MANY and not results})
+    finally:
+        CONTINUATION_FETCH_LOCK.release()
 
 
 @research_bp.route("/api/continuation/in-process/write-sheet", methods=["POST"])
@@ -1542,7 +1922,7 @@ def api_continuation_in_process_write_sheet():
     if not isinstance(rows, list):
         return jsonify({"ok": False, "error": "rows must be a list"})
     scanned_at = (body.get("scanned_at") or "").strip() or time.strftime("%Y-%m-%d %H:%M:%S")
-    headers = ["Symbol", "Signal", "Level", "Valid candle", "LTP",
+    headers = ["Symbol", "TF", "Signal", "Level", "Valid candle", "LTP",
                "Potential order", "Status", "Live trade", "Scanned at"]
     data_rows = []
     for r in rows:
@@ -1550,6 +1930,7 @@ def api_continuation_in_process_write_sheet():
             continue
         data_rows.append([
             r.get("symbol", ""),
+            r.get("tf", ""),
             r.get("signal", ""),
             r.get("level", ""),
             r.get("valid_t", ""),
