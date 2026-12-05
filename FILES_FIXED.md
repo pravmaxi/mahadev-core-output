@@ -33,7 +33,7 @@ Base: `main` @ `b675a5d`. Everything below is pushed on `arena/602676f5-mahadev-
 ## Docs
 
 `Arena/README.md`, `Arena/CONTINUATION_LOGIC.md`, `FIXES.md` (append-only log, newest first, records SHAs),
-`FILES_FIXED.md` (this page).
+`FILES_FIXED.md` (this page), `REVERT.md` (how to revert, and what a revert loses).
 
 ## Full copies (required by the user — every shipped file must be openable)
 
@@ -52,8 +52,8 @@ and later `templates/research_backtest_FULL.html`, `research_backtest_FULL.py`, 
 
 `Mahadev_Continuation_COMPLETE.command` — 41 payload entries, rebuilt after every change, all entries
 extract-verified byte-identical to `Arena/`, `bash -n` clean. Latest sha256:
-`7da1092c915ba8cf2b2bf92f60f3ad291d67d3424aaa6cb20fbece20fc687940`.
+`4a5a626f6cf5a2ab6f3729e667c5683608667be7ef85cc42e19a302323c22a72`.
 
 ## Test status
 
-268 tests, `python -m unittest discover -s . -p 'test_*.py'` from `Arena/` → OK.
+274 tests, `python -m unittest discover -s . -p 'test_*.py'` from `Arena/` → OK.

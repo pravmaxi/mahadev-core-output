@@ -177,3 +177,29 @@ class ServedBuildTests(unittest.TestCase):
             self.assertIn(control, self.html)
         self.assertIn('The server is serving templates that predate this fix', self.html)
         self.assertIn('continuationVerifyBuild();', self.html)
+
+
+class DefaultsAndResetTests(unittest.TestCase):
+    """The complete history must be reachable without hunting, even on a stale save."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.html = continuation_html()
+
+    def test_full_history_is_the_default_scope(self):
+        self.assertIn("let continuationHistoryScope = 'full';", self.html)
+
+    def test_backtest_source_is_the_default(self):
+        self.assertIn("let continuationTradeHistoryMode = 'backtest';", self.html)
+
+    def test_reset_view_defaults_button_restores_everything(self):
+        self.assertIn('id="continuationHistoryReset"', self.html)
+        self.assertIn("continuationHistoryScope = 'full';", self.html)
+        self.assertIn("continuationTradeHistoryMode = 'backtest';", self.html)
+        self.assertIn("localStorage.removeItem(CONTINUATION_HISTORY_SCOPE_KEY);", self.html)
+        self.assertIn("localStorage.removeItem(CONTINUATION_TRADE_SOURCE_KEY);", self.html)
+        # and it must open both tables without resurrecting a removed helper
+        block = self.html.split("$('continuationHistoryReset').addEventListener('click', () => {", 1)[1].split('});', 1)[0]
+        self.assertIn("$('continuationTradesDisclosure').open = true;", block)
+        self.assertIn("$('continuationSignalsDisclosure').open = true;", block)
+        self.assertNotIn('continuationApplyTableSort', block)

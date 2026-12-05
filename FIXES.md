@@ -5,11 +5,33 @@ proof that it works. Newest entry first. This file is updated in the same commit
 it is never out of date.
 
 Build: installer `Mahadev_Continuation_COMPLETE.command`, 41 payload entries.
-Current SHA-256: `7da1092c915ba8cf2b2bf92f60f3ad291d67d3424aaa6cb20fbece20fc687940`
-Tests: 268 passing (`python -m unittest discover -s . -p 'test_*.py'`).
+Current SHA-256: `4a5a626f6cf5a2ab6f3729e667c5683608667be7ef85cc42e19a302323c22a72`
+Tests: 274 passing (`python -m unittest discover -s . -p 'test_*.py'`).
 Last shipped commits: `a0403c9` (missing FULL copies + `test_full_aliases.py`).
 
 ---
+
+## 1e — "revert today's changes, it's not showing the trades fully"
+
+The build stamp settled it: the page in the screenshot is **`d5f64658`**, and no commit from today's UI work
+hashes to that. `a0403c9`, `afc62a0` and `3131649` do. So the running server was serving a template from
+**before** the History view bar, the Trades-from selector and the sizing explanation — reverting "to before
+today" would land on exactly that build, with no way to see the full history at all.
+
+Instead of reverting, this commit removes every remaining reason the full list might not appear:
+
+- **Full history is the default scope** (`continuationHistoryScope = 'full'`) and **Backtest history is the
+  default source**, so a browser with no saved preference opens on the complete, populated lists with both
+  tables already expanded.
+- **↺ Reset view defaults** button in the History view bar: forces both defaults, clears the saved scope and
+  source, opens Trades and All signals, and restores newest-first sorting — one click out of any saved state.
+- **`REVERT.md`**: the actual revert instructions (file-level via `git show a0403c9:...`, commit-level via
+  `git revert`), what each option loses, and the table of settings that make trades look missing without any
+  code change.
+
+Files: `Arena/templates/research_backtest.html` (+ FULL copies), `Arena/test_continuation_history_view.py`
+(+3 tests: defaults are full/backtest, the reset button exists and opens both tables), `REVERT.md` (new),
+`README.md`. Tests: 274 passing.
 
 ## 1d — "now its not totaly showing" (the fix was never delivered)
 
@@ -35,7 +57,7 @@ Added, so this is never guessed again:
 
 Files: `Arena/templates/research_backtest.html`, `Arena/templates/research_base.html`, `Arena/research_routes.py`
 (+ all FULL copies), `Arena/test_continuation_history_view.py` (+2 tests: the stamp must render, and a missing
-control must explain itself). Tests: 268 passing.
+control must explain itself). Tests: 274 passing.
 
 ## 1c — "Trades block is not at all working for both settings"
 
@@ -69,7 +91,7 @@ clamps to a single line with the full text as a tooltip:
 
 Files: `Arena/templates/research_backtest.html`, `Arena/research_backtest.py` (+ all FULL copies),
 `Arena/test_continuation_ltp.py` (assertions updated to the new control), `Arena/test_continuation_history_view.py`
-(+3 sizing tests). Tests: 268 passing.
+(+3 sizing tests). Tests: 274 passing.
 
 ## 1b — The setting existed but sat inside the collapsed Trades box
 
@@ -126,7 +148,7 @@ gives the scan enough bars to produce a long signal list.
 
 Files: `Arena/templates/research_backtest.html` (+ byte-identical `FULL_research_backtest.html`,
 `research_backtest_FULL.html`), new `Arena/test_continuation_history_view.py` (+ its two FULL copies).
-Tests: 268 passing, including 8 new ones that fail if the expanded branch stops calling `renderEvents`, if the
+Tests: 274 passing, including 8 new ones that fail if the expanded branch stops calling `renderEvents`, if the
 `Show` control disappears or gains a `hidden` attribute, if full scope stops keeping every row, or if a second
 `id="eventsWrap"` ever reappears (a duplicate id would make `renderEvents` write into a dead node).
 

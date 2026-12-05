@@ -599,6 +599,7 @@
             <option value="ledger">LTP ledger · only real simulated fills</option>
           </select>
         </span>
+        <button type="button" id="continuationHistoryReset" class="pillBtn" title="Forget the saved history view and show every trade and signal again">↺ Reset view defaults</button>
         <span id="continuationHistoryScopeNote" class="mut" style="font-size:11px"></span>
       </div>
       <div id="continuationTradesExplanation" class="mut" style="font-size:11px;margin-top:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title=""></div>
@@ -4498,7 +4499,7 @@ try {
 // an expanded symbol. Exposed as a control so the behaviour is a visible choice
 // instead of an internal detail, and remembered across reloads.
 const CONTINUATION_HISTORY_SCOPE_KEY = 'continuation_history_scope';
-let continuationHistoryScope = 'latest';
+let continuationHistoryScope = 'full';
 try {
   const savedScope = localStorage.getItem(CONTINUATION_HISTORY_SCOPE_KEY);
   if (savedScope === 'full' || savedScope === 'latest') continuationHistoryScope = savedScope;
@@ -4559,6 +4560,22 @@ function continuationRenderHistoryScope(){
   const source = $('continuationHistorySource');
   if (source) source.value = continuationTradeHistoryMode;
 }
+// One click back to the complete history, whatever was saved in this browser.
+if (CONTINUATION && $('continuationHistoryReset')) $('continuationHistoryReset').addEventListener('click', () => {
+  continuationHistoryScope = 'full';
+  continuationTradeHistoryMode = 'backtest';
+  try {
+    localStorage.removeItem(CONTINUATION_HISTORY_SCOPE_KEY);
+    localStorage.removeItem(CONTINUATION_TRADE_SOURCE_KEY);
+    localStorage.removeItem('continuation_ledger_disclosure_v1');
+  } catch(e) {}
+  continuationPortfolioExpandedKey = null;
+  $('continuationTradesDisclosure').open = true;
+  $('continuationSignalsDisclosure').open = true;
+  TRADES_SORT.length = 0; EVENTS_SORT.length = 0; expandedTradeSigs.clear();
+  continuationRenderHistoryScope();
+  renderContinuationPortfolio();
+});
 if (CONTINUATION && $('continuationHistoryScope')) $('continuationHistoryScope').addEventListener('change', () => {
   continuationHistoryScope = $('continuationHistoryScope').value === 'full' ? 'full' : 'latest';
   try { localStorage.setItem(CONTINUATION_HISTORY_SCOPE_KEY, continuationHistoryScope); } catch(e) {}
@@ -4573,7 +4590,7 @@ if (CONTINUATION && $('continuationHistoryScope')) $('continuationHistoryScope')
     $('continuationSignalsDisclosure').open = true;
   }
 });
-// A remembered full-history choice should not start collapsed on reload.
+// Full history is the default, so both tables start open.
 try {
   if (CONTINUATION && continuationHistoryScope === 'full') {
     $('continuationTradesDisclosure').open = true;
