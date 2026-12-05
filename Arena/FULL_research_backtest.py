@@ -50,33 +50,38 @@ def _qty_for(C, fill, cash):
         return q if q >= 1 else 0
 
 
-def _sizing_note(C, fill, cash, qty):
-    """Explain a rejected or reduced quantity instead of silently dropping the trade.
+def _sizing_note(C, stats, refused):
+    """One sentence for a whole run, not one per signal.
 
-    A Fixed-quantity size larger than the account can afford used to return 0 and
-    the signal was skipped with no trace, which looked exactly like "Trades is
-    broken": All signals showed hundreds of signals and the trade list was empty.
+    Every refused entry used to append its own sentence, so a 253-signal run
+    printed 253 nearly identical lines. Collect the range instead and explain
+    it once.
     """
-    if fill <= 0:
-        return "Entry price is invalid, so no quantity could be sized."
-    needed = float(int(C.get("fixed_qty", 1) or 1)) * fill if C.get("sizing_mode") == "qty" else \
-             float(C.get("position_amount", 0) or 0)
-    if qty > 0:
-        if C.get("sizing_mode") == "qty" and int(C.get("fixed_qty", 1)) * fill > cash:
-            return ("Quantity reduced to %d: %d x price %.2f exceeds available capital %.2f."
-                    % (qty, int(C.get("fixed_qty", 1)), fill, cash))
+    if not stats or not stats.get("count"):
         return ""
-    if cash <= 0:
-        return "Available capital is zero, so no position could be opened."
-    if C.get("sizing_mode") == "qty":
-        return ("Every entry was skipped: Fixed quantity %d x price %.2f = %.0f needs more than the "
-                "available capital %.0f. Lower Quantity, raise Initial capital, or choose %% of capital."
-                % (int(C.get("fixed_qty", 1)), fill, needed, cash))
-    if C.get("sizing_mode") == "fixed":
-        return ("Every entry was skipped: the fixed amount %.0f does not cover one unit at price %.2f. "
-                "Raise the fixed amount or the Initial capital." % (needed, fill))
-    return ("Every entry was skipped: %.0f%% of capital %.0f does not cover one unit at price %.2f."
-            % (float(C.get("position_pct", 100) or 0), cash, fill))
+    mode = C.get("sizing_mode")
+    count = stats["count"]
+    lo, hi = stats["min_px"], stats["max_px"]
+    span = ("%.2f" % lo) if abs(hi - lo) < 0.005 else ("%.2f-%.2f" % (lo, hi))
+    cash = stats.get("cash_max", C.get("capital", 0))
+    money = lambda v: ("%.0f" % float(v))
+    if mode == "qty":
+        qty = int(C.get("fixed_qty", 1) or 1)
+        need_lo, need_hi = qty * lo, qty * hi
+        need = ("%.0f" % need_lo) if abs(need_hi - need_lo) < 0.5 else ("%.0f-%.0f" % (need_lo, need_hi))
+        head = ("Every entry was skipped" if refused else "%d signal(s) were skipped" % count)
+        return ("%s: Fixed quantity %d x price %s needs %s, more than the available capital %s. "
+                "Lower Quantity, raise Initial capital, or choose %% of capital."
+                % (head, qty, span, need, money(cash)))
+    if mode == "fixed":
+        amount = float(C.get("position_amount", 0) or 0)
+        head = ("Every entry was skipped" if refused else "%d signal(s) were skipped" % count)
+        return ("%s: the fixed amount %s does not cover one unit at price %s. Raise the fixed amount "
+                "or the Initial capital." % (head, money(amount), span))
+    pct = float(C.get("position_pct", 100) or 0)
+    head = ("Every entry was skipped" if refused else "%d signal(s) were skipped" % count)
+    return ("%s: %.0f%% of the available capital %s does not cover one unit at price %s."
+            % (head, pct, money(cash), span))
 
 
 def _target_px(C, entry_price, qty_abs, side_sign):
@@ -552,7 +557,18 @@ def _simulate_simple(df, events_by_bar, n, C, res_series=None, sup_series=None):
     equity = [cash]; trades = []
     pending = 0.0
     # Why signals produced no trade, so an empty Trades block can explain itself.
-    sizing_notes = []
+    # Aggregate the refusals into one sentence instead of one line per signal.
+    sizing_stats = {"count": 0, "min_px": 0.0, "max_px": 0.0, "cash_max": 0.0}
+
+    def _note_refusal(fill, cash, qty=0):
+        if qty > 0:
+            return
+        sizing_stats["count"] += 1
+        px = float(fill or 0)
+        if px > 0:
+            sizing_stats["min_px"] = px if not sizing_stats["min_px"] else min(sizing_stats["min_px"], px)
+            sizing_stats["max_px"] = max(sizing_stats["max_px"], px)
+        sizing_stats["cash_max"] = max(sizing_stats["cash_max"], float(cash or 0))
 
     # ---- ST re-entry tracking ----
     st_reentry = C.get("st_reentry_mode", "standard")
@@ -674,8 +690,7 @@ def _simulate_simple(df, events_by_bar, n, C, res_series=None, sup_series=None):
                 fill = ev_px * (1 + ev_sign * C["slippage_pct"] / 100)
                 qty = _qty_for(C, fill, cash)
                 if qty <= 0:
-                    note = _sizing_note(C, fill, cash, 0)
-                    if note and note not in sizing_notes: sizing_notes.append(note)
+                    _note_refusal(fill, cash)
                     continue
                 notional = qty * fill
                 comm = notional * C["commission_pct"] / 100
@@ -736,7 +751,8 @@ def _simulate_simple(df, events_by_bar, n, C, res_series=None, sup_series=None):
                                 extra=_simple_trade_extra(entry, _q, pending)))
         equity[-1] = cash
 
-    return trades, equity, continuation_state, {"sizing_notes": sizing_notes}
+    summary = _sizing_note(C, sizing_stats, refused=not trades)
+    return trades, equity, continuation_state, {"sizing_notes": [summary] if summary else []}
 
 
 def _simulate_same_side(df, events_by_bar, n, C):

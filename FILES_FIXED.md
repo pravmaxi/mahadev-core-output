@@ -51,7 +51,7 @@ and later `templates/research_backtest_FULL.html`, `research_backtest_FULL.py`, 
 
 `Mahadev_Continuation_COMPLETE.command` — 41 payload entries, rebuilt after every change, all entries
 extract-verified byte-identical to `Arena/`, `bash -n` clean. Latest sha256:
-`436d0779bd94b5903fb11f9d594e6bad4805dfe19e385e944d28feabee29fc8f`.
+`7253e38f3241675ba0af27855ef8db990d626451591d00c7eac858945ab0300e`.
 
 ## Test status
 

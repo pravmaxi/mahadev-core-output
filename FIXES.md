@@ -5,7 +5,7 @@ proof that it works. Newest entry first. This file is updated in the same commit
 it is never out of date.
 
 Build: installer `Mahadev_Continuation_COMPLETE.command`, 41 payload entries.
-Current SHA-256: `436d0779bd94b5903fb11f9d594e6bad4805dfe19e385e944d28feabee29fc8f`
+Current SHA-256: `7253e38f3241675ba0af27855ef8db990d626451591d00c7eac858945ab0300e`
 Tests: 264 passing (`python -m unittest discover -s . -p 'test_*.py'`).
 Last shipped commits: `a0403c9` (missing FULL copies + `test_full_aliases.py`).
 
@@ -34,10 +34,12 @@ NSEI ≈ ₹25,800 and Initial capital ₹10,00,000, `_qty_for` returned 0 at ev
 (1150 × 25,802 = ₹2.97 crore) and `_simulate_simple` did `continue`, so 70–253 signals produced **zero** trades and
 no message. Reproduced exactly: 70 events, 0 trades, 0 explanation.
 
-`research_backtest.py` now collects `sizing_notes`: why each entry was refused or reduced, naming the quantity,
-price, required amount and available capital, plus what to change. The Trades explanation line prints it
-(`No trades · NSEI · 1h. Every entry was skipped: Fixed quantity 1150 x price 25481.67 = 29303918 needs more than
-the available capital 1000000. Lower Quantity, raise Initial capital, or choose % of capital.`).
+`research_backtest.py` now collects `sizing_notes`. First attempt appended one sentence per refused signal, which
+printed **253 near-identical lines** at the top of the page — worse than the original silence. Corrected: the
+refusals are aggregated (count, price range, capital) into **one** sentence, and the Trades line de-duplicates and
+clamps to a single line with the full text as a tooltip:
+
+`No trades · 1 symbol(s). Every entry was skipped: Fixed quantity 1150 x price 25411.97-26192.74 needs 29223767-30121655, more than the available capital 1000000. Lower Quantity, raise Initial capital, or choose % of capital.`
 
 Files: `Arena/templates/research_backtest.html`, `Arena/research_backtest.py` (+ all FULL copies),
 `Arena/test_continuation_ltp.py` (assertions updated to the new control), `Arena/test_continuation_history_view.py`

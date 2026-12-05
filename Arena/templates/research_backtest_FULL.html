@@ -597,7 +597,7 @@
         </span>
         <span id="continuationHistoryScopeNote" class="mut" style="font-size:11px"></span>
       </div>
-      <div id="continuationTradesExplanation" class="mut" style="font-size:11px;margin-top:6px"></div>
+      <div id="continuationTradesExplanation" class="mut" style="font-size:11px;margin-top:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title=""></div>
     </section>
     <details id="continuationTradesDisclosure" style="margin-top:12px;background:var(--panel);border:1px solid var(--border);border-radius:8px;padding:10px">
       <summary style="cursor:pointer;font-weight:600">Trades · show / hide</summary>
@@ -4512,8 +4512,11 @@ function continuationTradesExplanationText(trades, ctx, notes){
   // The engine reports why entries were refused (for example a quantity that
   // costs more than the capital). Without this an empty Trades block looks
   // like a rendering bug instead of a sizing problem.
-  const why = (notes || []).filter(Boolean).join(' ');
-  if (!count && why) return `No trades${where}. ${why}`;
+  // Exactly one sentence, even if several contexts or repeats report the same
+  // reason. A per-signal message used to flood the page with 253 copies.
+  const unique = [...new Set((notes || []).filter(Boolean))];
+  if (!unique.length) { /* fall through to the generic text below */ }
+  else if (!count) return `No trades${where}. ${unique[0]}${unique.length > 1 ? ` (+${unique.length - 1} more symbol note(s))` : ''}`;
   if (continuationTradeHistoryMode === 'ledger') {
     return count
       ? `LTP ledger${where}: ${count} real simulated fill(s). This is the persistent Continuation ledger.`
@@ -5343,8 +5346,11 @@ function renderContinuationPortfolio(){
     renderTrades(expandedTrades, cfg.strategy_mode || 'simple');
     renderWTAnalytics(expandedTrades.filter(t => t.reason !== 'open (estimate)'));
     const expandedExplanation = $('continuationTradesExplanation');
-    if (expandedExplanation) expandedExplanation.textContent = continuationTradesExplanationText(
-      expandedTrades, `${data.symbol || expanded.symbol} · ${expanded.interval}`, data.sizing_notes);
+    if (expandedExplanation) {
+      expandedExplanation.textContent = continuationTradesExplanationText(
+        expandedTrades, `${data.symbol || expanded.symbol} · ${expanded.interval}`, data.sizing_notes);
+      expandedExplanation.title = expandedExplanation.textContent;
+    }
     // Label the source on the header too — read-only backtest is not a fill.
     document.querySelector('#continuationTradesDisclosure > summary').textContent =
       `Trades · ${expanded.symbol} · ${expanded.interval} · ${continuationTradeHistoryMode === 'backtest' ? 'BACKTEST HISTORY · read only' : 'LTP LEDGER · real simulated fills'} · show / hide`;
@@ -5389,9 +5395,12 @@ function renderContinuationPortfolio(){
   renderContinuationPortfolioCards(successful, allTrades);
   renderTrades(latestTrades, 'simple'); renderEvents(latestEvents);
   const aggregateExplanation = $('continuationTradesExplanation');
-  if (aggregateExplanation) aggregateExplanation.textContent = continuationTradesExplanationText(
-    latestTrades, `${successful.length} symbol(s)`,
-    successful.flatMap(entry => (entry.data && entry.data.sizing_notes) || []));
+  if (aggregateExplanation) {
+    aggregateExplanation.textContent = continuationTradesExplanationText(
+      latestTrades, `${successful.length} symbol(s)`,
+      successful.flatMap(entry => (entry.data && entry.data.sizing_notes) || []));
+    aggregateExplanation.title = aggregateExplanation.textContent;
+  }
   renderContinuationPortfolioInProcess(entries);
   renderWTAnalytics(allTrades.filter(t => t.reason !== 'open (estimate)'));
   $('latestSig').style.display = 'none';

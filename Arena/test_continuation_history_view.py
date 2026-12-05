@@ -132,8 +132,10 @@ class TradesSizingExplanationTests(unittest.TestCase):
         self.assertEqual(result['trades'], [])
         notes = result['sizing_notes']
         self.assertTrue(notes, 'an empty trade list must explain itself')
+        # Exactly one sentence for the whole run, not one per refused signal.
+        self.assertEqual(len(notes), 1)
         self.assertIn('Fixed quantity 1150', notes[0])
-        self.assertIn('Initial capital', notes[0])
+        self.assertIn('available capital', notes[0])
 
     def test_affordable_quantity_trades_and_reports_nothing(self):
         result = self._run(fixed_qty=30, sizing_mode='qty')
@@ -143,5 +145,6 @@ class TradesSizingExplanationTests(unittest.TestCase):
     def test_ui_displays_the_engine_note(self):
         html = continuation_html()
         self.assertIn('function continuationTradesExplanationText(trades, ctx, notes)', html)
-        self.assertIn('if (!count && why) return `No trades${where}. ${why}`;', html)
+        self.assertIn('const unique = [...new Set((notes || []).filter(Boolean))];', html)
+        self.assertIn('else if (!count) return `No trades${where}. ${unique[0]}', html)
         self.assertIn('data.sizing_notes', html)
