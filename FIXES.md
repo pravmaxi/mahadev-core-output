@@ -5,11 +5,37 @@ proof that it works. Newest entry first. This file is updated in the same commit
 it is never out of date.
 
 Build: installer `Mahadev_Continuation_COMPLETE.command`, 41 payload entries.
-Current SHA-256: `7253e38f3241675ba0af27855ef8db990d626451591d00c7eac858945ab0300e`
-Tests: 264 passing (`python -m unittest discover -s . -p 'test_*.py'`).
+Current SHA-256: `7da1092c915ba8cf2b2bf92f60f3ad291d67d3424aaa6cb20fbece20fc687940`
+Tests: 268 passing (`python -m unittest discover -s . -p 'test_*.py'`).
 Last shipped commits: `a0403c9` (missing FULL copies + `test_full_aliases.py`).
 
 ---
+
+## 1d — "now its not totaly showing" (the fix was never delivered)
+
+Reported with a screenshot showing the Trades block WITHOUT the History view bar, headed `latest per symbol`
+with no source label.
+
+That page was not produced by this branch. Those are the strings from `742c34e` and earlier; the bar moved out
+of the collapsed box in `dbe94a4` and gained `Trades from` in `8c9aeb6`. So the running server was still serving
+an older `research_backtest.html` — three fixes existed in the repository and none of them had reached the
+browser. Two hours were spent on UI changes the user could not see.
+
+Root cause of the confusion: nothing on the page said which build it was.
+
+Added, so this is never guessed again:
+
+- **Build stamp in the header** (`#appBuildStamp`, next to `local`): a content hash of the served template plus
+  the server's render time, e.g. `build db3488a6-2026-12-05 18:09`. `research_routes.UI_BUILD_STAMP` computes it
+  once at import, so it changes whenever the template changes and stays fixed while the process runs.
+- **Self-check on load** (`continuationVerifyBuild()`): the page looks for the controls this build must contain
+  (History view bar, Show selector, Trades-from selector, explanation line, All signals block). If any is
+  missing it shows an amber banner naming what is missing and saying the server is serving templates that
+  predate the fix, with the build stamp and the instruction to replace files, restart and hard-refresh.
+
+Files: `Arena/templates/research_backtest.html`, `Arena/templates/research_base.html`, `Arena/research_routes.py`
+(+ all FULL copies), `Arena/test_continuation_history_view.py` (+2 tests: the stamp must render, and a missing
+control must explain itself). Tests: 268 passing.
 
 ## 1c — "Trades block is not at all working for both settings"
 
@@ -43,7 +69,7 @@ clamps to a single line with the full text as a tooltip:
 
 Files: `Arena/templates/research_backtest.html`, `Arena/research_backtest.py` (+ all FULL copies),
 `Arena/test_continuation_ltp.py` (assertions updated to the new control), `Arena/test_continuation_history_view.py`
-(+3 sizing tests). Tests: 264 passing.
+(+3 sizing tests). Tests: 268 passing.
 
 ## 1b — The setting existed but sat inside the collapsed Trades box
 
@@ -100,7 +126,7 @@ gives the scan enough bars to produce a long signal list.
 
 Files: `Arena/templates/research_backtest.html` (+ byte-identical `FULL_research_backtest.html`,
 `research_backtest_FULL.html`), new `Arena/test_continuation_history_view.py` (+ its two FULL copies).
-Tests: 264 passing, including 8 new ones that fail if the expanded branch stops calling `renderEvents`, if the
+Tests: 268 passing, including 8 new ones that fail if the expanded branch stops calling `renderEvents`, if the
 `Show` control disappears or gains a `hidden` attribute, if full scope stops keeping every row, or if a second
 `id="eventsWrap"` ever reappears (a duplicate id would make `renderEvents` write into a dead node).
 

@@ -148,3 +148,32 @@ class TradesSizingExplanationTests(unittest.TestCase):
         self.assertIn('const unique = [...new Set((notes || []).filter(Boolean))];', html)
         self.assertIn('else if (!count) return `No trades${where}. ${unique[0]}', html)
         self.assertIn('data.sizing_notes', html)
+
+
+class ServedBuildTests(unittest.TestCase):
+    """The page must be able to say it is stale.
+
+    Repeated "the setting is not showing" reports were a server still serving
+    an older template: the fix existed but was never delivered to the browser.
+    The page now renders a build stamp and checks its own DOM for the controls
+    this build must contain.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.html = continuation_html()
+
+    def test_build_stamp_is_rendered(self):
+        self.assertIn('id="appBuildStamp"', self.html)
+        match = re.search(r'id="appBuildStamp"[^>]*>([^<]*)<', self.html)
+        self.assertIsNotNone(match)
+        self.assertRegex(match.group(1).strip(), r'^build [0-9a-f]{8}-')
+
+    def test_missing_control_produces_a_visible_explanation(self):
+        self.assertIn('id="continuationBuildNotice"', self.html)
+        self.assertIn('function continuationVerifyBuild()', self.html)
+        for control in ('continuationHistoryScopeBar', 'continuationHistoryScope',
+                        'continuationHistorySource', 'continuationTradesExplanation'):
+            self.assertIn(control, self.html)
+        self.assertIn('The server is serving templates that predate this fix', self.html)
+        self.assertIn('continuationVerifyBuild();', self.html)

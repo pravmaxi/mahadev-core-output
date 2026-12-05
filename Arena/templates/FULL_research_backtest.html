@@ -578,6 +578,10 @@
     {% endif %}
     <!-- Primary Continuation workflow: Trades, All signals, Paper Preview, JSON viewers. -->
     {% if continuation %}
+    <div id="continuationBuildNotice" hidden role="status" style="margin-top:12px;padding:10px;border:1px solid #e3b341;border-radius:8px;background:rgba(227,179,65,.10);font-size:12px">
+      <b>This page is an older build.</b>
+      <span id="continuationBuildNoticeText"></span>
+    </div>
     <section id="continuationHistoryScopeBar" aria-label="History view scope" style="margin-top:12px;background:var(--panel);border:1px solid var(--border);border-radius:8px;padding:10px">
       <div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap">
         <b style="font-weight:600">History view</b>
@@ -4526,6 +4530,27 @@ function continuationTradesExplanationText(trades, ctx, notes){
     ? `Backtest history${where}: ${count} simulated trade(s), read only. Not LTP fills and never written to the ledger.`
     : `Backtest history${where}: this context produced no simulated trades for the selected period. Try a longer Period (for example 2y on 1h/1d) so the strategy has more bars.`;
 }
+// Self-check: the features this build is supposed to contain. If the served
+// page lacks one, say so instead of leaving the user hunting for a control that
+// was never delivered (a stale server looks exactly like a missing setting).
+function continuationVerifyBuild(){
+  const required = [
+    ['continuationHistoryScopeBar', 'the History view bar (Show / Trades from)'],
+    ['continuationHistoryScope', 'the Show scope selector'],
+    ['continuationHistorySource', 'the Trades-from selector'],
+    ['continuationTradesExplanation', 'the Trades explanation line'],
+    ['continuationSignalsDisclosure', 'the All signals block'],
+  ];
+  const missing = required.filter(([id]) => !document.getElementById(id)).map(([, label]) => label);
+  const notice = $('continuationBuildNotice');
+  const text = $('continuationBuildNoticeText');
+  if (!notice || !text) return;
+  if (!missing.length) { notice.hidden = true; text.textContent = ''; return; }
+  notice.hidden = false;
+  text.textContent = ` Missing: ${missing.join(', ')}. The server is serving templates that predate this fix — `
+    + `replace the app files with the current installer, restart the server and hard-refresh (Ctrl+Shift+R). `
+    + `Build stamp: ${$('appBuildStamp') ? $('appBuildStamp').textContent : 'unknown'}.`;
+}
 function continuationRenderHistoryScope(){
   const select = $('continuationHistoryScope');
   const note = $('continuationHistoryScopeNote');
@@ -5767,6 +5792,7 @@ if (CONTINUATION) {
   initContinuationSymbolControls();
   try { continuationApplied = JSON.parse(localStorage.getItem(CONTINUATION_APPLIED_KEY) || 'null'); } catch(e) { continuationApplied = null; }
   loadPaperPreview();
+  continuationVerifyBuild();
   continuationBooting = false; updateAppliedStatus();
   continuationRenderLastScan();
   syncInProcessLive();

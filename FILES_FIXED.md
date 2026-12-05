@@ -13,7 +13,7 @@ Base: `main` @ `b675a5d`. Everything below is pushed on `arena/602676f5-mahadev-
 | File | Fix |
 | --- | --- |
 | `Arena/templates/research_backtest.html` | The whole Continuation UI. Permanent **History view** bar: `Show` (compact/full) + `Trades from` (Backtest history / LTP ledger, backtest by default) + an explanation line for an empty Trades block. Per-symbol **⚙ Settings** opens the existing left panel and applies to that one symbol; symbol manager is never auto-collapsed by a scan; Apply stays usable mid-scan and names its target; live scan progress + last-scan finish time and duration; **History view → Show** bar (compact vs full history) placed between In Process and Trades, outside every collapsible box; expanded per-symbol view now really renders its full signal list. |
-| `Arena/research_routes.py` | Batched candle prefetch (`_continuation_prefetch_candles`, `_CANDLE_CACHE`) and batched quote prefetch (`_continuation_prefetch_quotes`), `raw_quote` plumbed through `_api_backtest_run_impl`, per-symbol scan progress reporting. |
+| `Arena/research_routes.py` | `UI_BUILD_STAMP` (hash of the served template) passed to every research page; batched candle prefetch (`_continuation_prefetch_candles`, `_CANDLE_CACHE`) and batched quote prefetch (`_continuation_prefetch_quotes`), `raw_quote` plumbed through `_api_backtest_run_impl`, per-symbol scan progress reporting. |
 | `Arena/research_data.py` | New `get_live_quotes(symbols, ...)` — one multi-symbol 1m request with the same per-symbol contract as `get_live_quote`. |
 | `Arena/research_backtest.py` | `candles_out` built from column arrays instead of `df[col].iloc[i]` per bar; `sizing_notes` explains every refused/reduced entry (an unaffordable Fixed quantity used to make the whole trade list silently empty). |
 | `Arena/research_continuation.py` | Per-symbol `overrides` stored on the row, blank/diff = shared, explicit apply only, restored after reset. |
@@ -27,6 +27,7 @@ Base: `main` @ `b675a5d`. Everything below is pushed on `arena/602676f5-mahadev-
 | File | Covers |
 | --- | --- |
 | `Arena/test_continuation_history_view.py` | 8 tests: expanded view renders every signal, Show control exists, is outside both collapsible boxes, full scope keeps every row, scope persisted, only one live `#eventsWrap`, full scope opens both tables. |
+| `Arena/templates/research_base.html` | Header build stamp `#appBuildStamp` (template hash + render time). |
 | `Arena/test_full_aliases.py` | 3 tests: every file shipped by `build_installer.py` has a byte-identical `*_FULL` / `FULL_*` copy. |
 
 ## Docs
@@ -51,8 +52,8 @@ and later `templates/research_backtest_FULL.html`, `research_backtest_FULL.py`, 
 
 `Mahadev_Continuation_COMPLETE.command` — 41 payload entries, rebuilt after every change, all entries
 extract-verified byte-identical to `Arena/`, `bash -n` clean. Latest sha256:
-`7253e38f3241675ba0af27855ef8db990d626451591d00c7eac858945ab0300e`.
+`7da1092c915ba8cf2b2bf92f60f3ad291d67d3424aaa6cb20fbece20fc687940`.
 
 ## Test status
 
-264 tests, `python -m unittest discover -s . -p 'test_*.py'` from `Arena/` → OK.
+268 tests, `python -m unittest discover -s . -p 'test_*.py'` from `Arena/` → OK.

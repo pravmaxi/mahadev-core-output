@@ -78,17 +78,37 @@ def _save_trigger_state(state):
 
 TRIGGER_STATE = _load_trigger_state()
 
+
+def _ui_build_stamp():
+    """Identify the UI actually being served.
+
+    Repeated "the setting is missing" reports turned out to be a stale server
+    running an older build. Showing a content hash of the page template makes
+    that visible instead of a guessing game.
+    """
+    import hashlib, pathlib
+    try:
+        page = pathlib.Path(__file__).resolve().parent / "templates" / "research_backtest.html"
+        digest = hashlib.sha256(page.read_bytes()).hexdigest()[:8]
+        return "%s-%s" % (digest, time.strftime("%Y-%m-%d %H:%M"))
+    except OSError:
+        return "unknown"
+
+
+UI_BUILD_STAMP = _ui_build_stamp()
+
 @research_bp.route('/scanner')
 def scanner_page():
-    return render_template('research_scanner.html', active='scanner')
+    return render_template('research_scanner.html', active='scanner', build_stamp=UI_BUILD_STAMP)
 
 @research_bp.route('/backtest')
 def backtest_page():
-    return render_template('research_backtest.html', active='backtest')
+    return render_template('research_backtest.html', active='backtest', build_stamp=UI_BUILD_STAMP)
 
 @research_bp.route('/continuation')
 def continuation_page():
-    return render_template('research_backtest.html', active='continuation', continuation=True)
+    return render_template('research_backtest.html', active='continuation', continuation=True,
+                           build_stamp=UI_BUILD_STAMP)
 
 @research_bp.route("/api/sheets/tabs")
 def api_sheets_tabs():
