@@ -5,12 +5,35 @@ proof that it works. Newest entry first. This file is updated in the same commit
 it is never out of date.
 
 Build: installer `Mahadev_Continuation_COMPLETE.command`, 38 payload entries.
-Current SHA-256: `d3a3a808ab12af155de8b63410f04d39e6a3f99df1dccff191a1d8e74dc1c45b`
-Tests: 208 passing (`python -m unittest discover -s . -p 'test_*.py'`).
+Current SHA-256: `ab6279578afb26cea56ee91dd976481ca00908b399ceeb2bc35f860cbfc9f520`
+Tests: 212 passing (`python -m unittest discover -s . -p 'test_*.py'`).
 
 ---
 
-## Next — no visible progress and no scan timing
+## Next — one-pass candle prefetch: a scan is now seconds, not minutes
+
+Asked why a 31-symbol scan takes so long, and whether periodic scans should stop re-running the full backtest.
+
+Measurement first (1m / 5d, ~1,950 bars): Yahoo download ~10-15s per symbol with **no cache**, while the WaveTrend
+recompute and ledger pass cost 0.3-0.9s. So ~95% of the 8 minutes was sequential network, not backtest math — which is
+why the answer was not "skip the backtest" (that would let target/stop/pending levels drift from the displayed
+Recalculated Backtest) but "stop fetching 31 times".
+
+| File | Change |
+|---|---|
+| `Arena/research_routes.py` | `_continuation_prefetch_candles(rows)` groups rows by interval+period and issues one `download_batch` per group; `_CANDLE_CACHE` (45s TTL, 400 entries) keyed by symbol+interval+period; `_api_backtest_run_impl(..., df_override=None)` passes the prefetched frame into `backtest.run`; `/portfolio/run` prefetches before looping, retries any symbol the basket missed by itself, never drops a symbol, and returns `prefetch: {batch, retry, cache, missing}`; the progress route exposes the same report |
+| `Arena/templates/research_backtest.html` | Scan detail appends `· candles: 30 batched, 1 retried, 0 cached`; the last-scan line flags `N without data` |
+| `Arena/test_continuation_ltp.py` | 2 tests: one batch request for 31 symbols with per-symbol retry and a zero-request second pass; total fetch failure still answers every symbol with a named error |
+| `Arena/CONTINUATION_LOGIC.md`, `Arena/README.md`, `FIXES.md`, FULL copies | Documented and synced byte-identical |
+
+Proof: 31 symbols → `batch calls: 1` (size 31), 1 individual retry for the symbol the basket omitted, 31/31 answered,
+`missing: []`; second pass → `batch calls: 0, single calls: 0, cache: 31`. Basket exceptions with per-symbol success →
+`ok: 3, retried individually: 3, missing: []`. Basket and per-symbol both failing → `requested: 3, answered: 3`, each
+with `not enough data for <SYM>`, `missing` listing all three. 212/212 tests.
+
+---
+
+## 3e1e9fb — no visible progress and no scan timing
 
 Reported: "having 31 symbols scanning but continuously it showing scanning for long time — and show me the last scan time
 and show me how long it took to complete the last scan".

@@ -10,6 +10,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 
+import numpy as np
 import pandas as pd
 import app
 import research_backtest
@@ -1378,7 +1379,7 @@ class PerSymbolSettingsUiTests(unittest.TestCase):
                 {"symbol": "AAPL", "interval": "1m"},
             ]}
 
-            def fake_impl(cfg, active):
+            def fake_impl(cfg, active, df_override=None):
                 time.sleep(0.05)
                 class Response:
                     def get_json(self):
@@ -1387,7 +1388,9 @@ class PerSymbolSettingsUiTests(unittest.TestCase):
 
             seen = []
             try:
-                with patch.object(routes, "_api_backtest_run_impl", fake_impl):
+                with patch.object(routes, "_api_backtest_run_impl", fake_impl), \
+                     patch.object(routes, "_continuation_prefetch_candles",
+                                  lambda rows: ({}, {"batch": 0, "retry": 0, "cache": 0, "missing": []})):
                     client = app.app.test_client()
                     def watch():
                         for _ in range(3):
@@ -1414,6 +1417,107 @@ class PerSymbolSettingsUiTests(unittest.TestCase):
                 routes.CONTINUATION_ENGINE = old_engine
                 routes.CONTINUATION_SYMBOLS_FILE = old_file
                 routes.CONTINUATION_PORTFOLIO_PROGRESS.clear()
+
+    def test_portfolio_scan_prefetches_candles_once_and_never_drops_a_symbol(self):
+        from unittest.mock import patch as _patch
+        with tempfile.TemporaryDirectory() as tmp:
+            old_engine, old_file = routes.CONTINUATION_ENGINE, routes.CONTINUATION_SYMBOLS_FILE
+            routes.CONTINUATION_ENGINE = ContinuationEngine(Path(tmp) / "ledger.json")
+            routes.CONTINUATION_SYMBOLS_FILE = Path(tmp) / "symbols.json"
+            routes.CONTINUATION_ACTIVE = None
+            routes.CONTINUATION_ACTIVE_MANY.clear()
+            routes.CONTINUATION_STOP_EPOCH = 0
+            routes.CONTINUATION_FETCH_LOCK = threading.Lock()
+            routes._CANDLE_CACHE.clear()
+            calls = {"batch": 0, "single": 0, "sizes": []}
+
+            def candles(count=600):
+                index = pd.date_range("2026-11-20", periods=count, freq="1min", tz="UTC")
+                rng = np.random.default_rng(3)
+                close = 100 + np.cumsum(rng.normal(0, 0.05, count))
+                return [{"t": stamp.isoformat(), "o": value - 0.02, "h": value + 0.05,
+                         "l": value - 0.05, "c": value, "v": 1000}
+                        for stamp, value in zip(index, close)]
+
+            def fake_batch(symbols, interval="1h", period="1mo", force_refresh=False):
+                calls["batch"] += 1
+                calls["sizes"].append(len(symbols))
+                data = {symbol: candles() for symbol in symbols}
+                if len(symbols) > 5:
+                    data.pop(sorted(symbols)[3], None)      # one symbol missing from the basket
+                return data
+
+            def fake_single(symbol, interval="1h", period="1mo"):
+                calls["single"] += 1
+                return candles()
+
+            symbols = [f"SYM{index}" for index in range(31)]
+            body = {**config(), "stop_epoch": 0,
+                    "symbols": [{"symbol": symbol, "interval": "1m"} for symbol in symbols]}
+            client = app.app.test_client()
+            try:
+                with _patch.object(routes, "download_batch", fake_batch), \
+                     _patch.object(routes, "download", fake_single), \
+                     _patch.object(routes, "get_live_quote", lambda *a, **k: None):
+                    first = client.post("/research/api/continuation/portfolio/run", json=body).get_json()
+                # One multi-symbol request, not one request per symbol.
+                self.assertEqual(calls["batch"], 1)
+                self.assertEqual(calls["sizes"], [31])
+                self.assertEqual(first["requested"], 31)
+                self.assertEqual(len(first["results"]), 31)
+                report = first["prefetch"]
+                self.assertEqual(report["batch"], 30)
+                self.assertEqual(report["retry"], 1, "the symbol missing from the basket is retried alone")
+                self.assertEqual(report["missing"], [])
+                # A second pass inside the cache window must not hit the network at all.
+                calls.update(batch=0, single=0, sizes=[])
+                with _patch.object(routes, "download_batch", fake_batch), \
+                     _patch.object(routes, "download", fake_single):
+                    second = client.post("/research/api/continuation/portfolio/run", json=body).get_json()
+                self.assertEqual(calls["batch"], 0)
+                self.assertEqual(calls["single"], 0)
+                self.assertEqual(second["prefetch"]["cache"], 31)
+                self.assertEqual(len(second["results"]), 31)
+            finally:
+                routes.CONTINUATION_ENGINE, routes.CONTINUATION_SYMBOLS_FILE = old_engine, old_file
+                routes._CANDLE_CACHE.clear()
+
+    def test_prefetch_failure_falls_back_and_reports_every_symbol(self):
+        from unittest.mock import patch as _patch
+        with tempfile.TemporaryDirectory() as tmp:
+            old_engine, old_file = routes.CONTINUATION_ENGINE, routes.CONTINUATION_SYMBOLS_FILE
+            routes.CONTINUATION_ENGINE = ContinuationEngine(Path(tmp) / "ledger.json")
+            routes.CONTINUATION_SYMBOLS_FILE = Path(tmp) / "symbols.json"
+            routes.CONTINUATION_ACTIVE = None
+            routes.CONTINUATION_ACTIVE_MANY.clear()
+            routes.CONTINUATION_STOP_EPOCH = 0
+            routes.CONTINUATION_FETCH_LOCK = threading.Lock()
+            routes._CANDLE_CACHE.clear()
+            body = {**config(), "stop_epoch": 0, "symbols": [
+                {"symbol": "AAA", "interval": "1m"},
+                {"symbol": "BBB", "interval": "1m"}]}
+            client = app.app.test_client()
+
+            def no_basket(*args, **kwargs):
+                raise RuntimeError("Yahoo basket down")
+
+            def no_data(*args, **kwargs):
+                return []
+
+            try:
+                with _patch.object(routes, "download_batch", no_basket), \
+                     _patch.object(routes, "download", no_data):
+                    payload = client.post("/research/api/continuation/portfolio/run", json=body).get_json()
+                # Nothing is silently skipped: both symbols come back, named, with errors.
+                self.assertEqual(payload["requested"], 2)
+                self.assertEqual(len(payload["results"]), 2)
+                self.assertEqual(payload["prefetch"]["missing"], ["AAA", "BBB"])
+                for item in payload["results"]:
+                    self.assertFalse(item["ok"])
+                    self.assertTrue(item["error"])
+            finally:
+                routes.CONTINUATION_ENGINE, routes.CONTINUATION_SYMBOLS_FILE = old_engine, old_file
+                routes._CANDLE_CACHE.clear()
 
     def test_spot_requote_cannot_starve_the_full_scan_timer(self):
         with app.app.test_client() as client:

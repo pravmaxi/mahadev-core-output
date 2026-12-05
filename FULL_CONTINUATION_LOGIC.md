@@ -246,6 +246,22 @@ Preview or Paper Trading simulations and does not affect fills or ledger account
   `continuationNextFullScanAt` keeps the pending deadline, which is only reset when a full scan actually starts;
   before this, every poll restarted the interval and the full scan could be postponed indefinitely.
 
+## One-pass candle prefetch
+
+- A portfolio scan used to fetch one symbol at a time — 31 sequential Yahoo requests, ~10-15s each, ~8 minutes for
+  1m/5d — even though recomputing the WaveTrend ledger over the returned bars takes well under a second. `download()`
+  has no cache, so every pass re-downloaded the same history.
+- `_continuation_prefetch_candles(configs)` now groups the active rows by `(interval, period)` and issues **one**
+  `download_batch` per group, handing each backtest the frame through `_api_backtest_run_impl(..., df_override=...)`.
+  The bars, the indicators and the ledger are unchanged: only the transport is.
+- Nothing is ever skipped. Any symbol the basket does not return is retried individually, and if that also fails the
+  symbol still appears in `results` with its own error. The response and progress route carry
+  `prefetch: {batch, retry, cache, missing}`; `missing` is the authoritative list of symbols without data.
+- `_CANDLE_CACHE` keeps each symbol's rows for 45 seconds, so a scan that follows another scan inside that window makes
+  **no** Yahoo request at all. The cache is process-local and keyed by symbol+interval+period.
+- This is deliberately the whole optimisation: periodic scans still recompute the ledger from real candles, so profit
+  target, stop and pending levels can never drift from the "Recalculated Backtest" view.
+
 ## Scan progress and timing
 
 - A portfolio scan is a single long POST, so the page cannot infer progress from it. `GET

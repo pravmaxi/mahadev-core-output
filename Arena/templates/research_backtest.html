@@ -5349,6 +5349,7 @@ function continuationRenderLastScan(){
   const parts = [`<b>took:</b> ${continuationDuration(timing.total_seconds)} for ${timing.requested} symbol(s)`];
   if (timing.requested) parts.push(`≈ ${(timing.total_seconds / timing.requested).toFixed(1)}s each`);
   if (timing.failed) parts.push(`${timing.failed} failed`);
+  if (timing.prefetch?.missing?.length) parts.push(`${timing.prefetch.missing.length} without data`);
   sched.innerHTML = parts.join(' · ');
   if (timing.finished && when) {
     const date = new Date(Number(timing.finished) * 1000);
@@ -5378,9 +5379,14 @@ function continuationRenderScanProgress(progress){
       label.textContent = `Last scan: ${done}/${total} symbols in ${continuationDuration(progress.total_seconds)}`;
       label.style.color = progress.failed ? 'var(--bad)' : 'var(--good)';
     }
-    if (detail) detail.textContent = progress.failed
+    const source = progress.prefetch
+      ? ` · candles: ${progress.prefetch.batch} batched, ${progress.prefetch.retry} retried, `
+        + `${progress.prefetch.cache} cached` + (progress.prefetch.missing?.length
+          ? `, ${progress.prefetch.missing.length} unavailable` : '')
+      : '';
+    if (detail) detail.textContent = (progress.failed
       ? `${progress.failed} symbol(s) failed; the rest kept their independent ledgers.`
-      : `≈ ${((progress.total_seconds || 0) / Math.max(1, total)).toFixed(1)}s per symbol on average.`;
+      : `≈ ${((progress.total_seconds || 0) / Math.max(1, total)).toFixed(1)}s per symbol on average.`) + source;
   }
 }
 // While a portfolio scan runs, poll the server for real progress. The scan
@@ -5399,7 +5405,7 @@ function continuationStartProgressPoll(){
       continuationRenderScanProgress(progress);
       if (progress && progress.busy === false && progress.finished) {
         continuationLastTiming = {total_seconds:progress.total_seconds, requested:progress.requested,
-          failed:progress.failed, finished:progress.finished};
+          failed:progress.failed, finished:progress.finished, prefetch:progress.prefetch};
         continuationRenderLastScan();
       }
     } catch(e) { /* the scan request itself is authoritative; polling is advisory */ }

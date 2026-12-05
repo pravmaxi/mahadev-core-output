@@ -1626,7 +1626,99 @@ def api_backtest_run():
     return _api_backtest_run_impl()
 
 
-def _api_backtest_run_impl(body=None, continuation_active=None):
+# ── Shared one-pass candle prefetch for portfolio scans ────────────────────
+# A portfolio scan used to fetch one symbol at a time: 31 symbols meant 31
+# sequential Yahoo round trips (~8 minutes for 1m/5d). Yahoo accepts a single
+# multi-symbol request, so the scan now fetches every active symbol in one call
+# and hands each backtest a DataFrame. Nothing is skipped: any symbol that the
+# batch could not satisfy is retried individually below before the run starts.
+_CANDLE_CACHE = {}          # (symbol, interval, period) -> (fetched_at, rows)
+_CANDLE_CACHE_TTL = 45      # fresh enough for a 5-minute scan, stale enough to avoid refetching in one pass
+_CANDLE_CACHE_MAX = 400
+
+
+def _candle_cache_get(symbol, interval, period):
+    entry = _CANDLE_CACHE.get((symbol, interval, period))
+    if not entry:
+        return None
+    fetched_at, rows = entry
+    if time.time() - fetched_at > _CANDLE_CACHE_TTL:
+        _CANDLE_CACHE.pop((symbol, interval, period), None)
+        return None
+    return rows
+
+
+def _candle_cache_put(symbol, interval, period, rows):
+    if len(_CANDLE_CACHE) >= _CANDLE_CACHE_MAX:
+        oldest = min(_CANDLE_CACHE.items(), key=lambda kv: kv[1][0])
+        _CANDLE_CACHE.pop(oldest[0], None)
+    _CANDLE_CACHE[(symbol, interval, period)] = (time.time(), rows)
+
+
+def _continuation_prefetch_candles(rows):
+    """Fetch candle history for every symbol once, grouped by interval+period.
+
+    Returns ({(symbol, interval): DataFrame}, report). The report is surfaced in
+    the scan response and the progress route so a symbol that could only be
+    fetched individually, or not at all, is visible instead of silent.
+    """
+    import math
+    groups = {}
+    for row in rows:
+        symbol = str(row.get("symbol") or "")
+        interval = str(row.get("interval") or "1h")
+        period = str(row.get("period") or "")
+        if not symbol:
+            continue
+        groups.setdefault((interval, period), []).append(symbol)
+    frames, report = {}, {"batch": 0, "retry": 0, "cache": 0, "missing": []}
+    for (interval, period), symbols in groups.items():
+        remaining = []
+        for symbol in symbols:
+            cached = _candle_cache_get(symbol, interval, period)
+            if cached:
+                frames[(symbol, interval)] = cached
+                report["cache"] += 1
+            else:
+                remaining.append(symbol)
+        if not remaining:
+            continue
+        fetched = {}
+        if len(remaining) > 1:
+            try:
+                batch = download_batch(remaining, interval=interval, period=period)
+                fetched.update({symbol: value for symbol, value in (batch or {}).items()
+                                if value and len(value) >= 40})
+                report["batch"] += len(fetched)
+            except Exception as exc:
+                print(f"⚠️ basket download failed for {len(remaining)} symbol(s): {exc}")
+        for symbol in remaining:
+            data = fetched.get(symbol)
+            if not data:
+                # Never drop a symbol: retry it on its own and let the run report it.
+                try:
+                    data = download(symbol, interval=interval, period=period)
+                except Exception as exc:
+                    print(f"⚠️ download({symbol}) failed: {exc}")
+                    data = []
+                if data and len(data) >= 40:
+                    report["retry"] += 1
+            if data and len(data) >= 40:
+                frames[(symbol, interval)] = data
+                _candle_cache_put(symbol, interval, period, data)
+            else:
+                report["missing"].append(symbol)
+    converted = {}
+    for (symbol, interval), candles in list(frames.items()):
+        try:
+            converted[(symbol, interval)] = backtest._to_ist(candles_to_df(candles))
+        except Exception as exc:
+            print(f"⚠️ candle frame for {symbol} {interval} failed: {exc}")
+            report["missing"].append(symbol)
+    return converted, report
+
+
+def _api_backtest_run_impl(body=None, continuation_active=None, df_override=None):
     global CONTINUATION_ACTIVE
     continuation_request = continuation_active is not None
     body = body if body is not None else (request.get_json(silent=True) or {})
@@ -1635,6 +1727,7 @@ def _api_backtest_run_impl(body=None, continuation_active=None):
             symbol            = body.get("symbol", "HAL.NS"),
             interval          = body.get("interval", "1h"),
             period            = body.get("period", "6mo"),
+            df_override       = df_override,
             indicators        = body.get("indicators", {"wt": True}),
             params            = body.get("params", {}),
             capital           = float(body.get("capital", 100000)),
@@ -1777,6 +1870,9 @@ def api_continuation_portfolio_run():
         return jsonify({"ok": False, "error": str(exc)}), 400
     results = []
     started = time.time()
+    # One multi-symbol fetch instead of one request per symbol. This is the
+    # difference between ~8 minutes and well under a minute for 31 1m symbols.
+    frames, prefetch = _continuation_prefetch_candles(configs)
     with CONTINUATION_STATE_LOCK:
         CONTINUATION_PORTFOLIO_PROGRESS.clear()
         CONTINUATION_PORTFOLIO_PROGRESS.update({
@@ -1784,6 +1880,7 @@ def api_continuation_portfolio_run():
             "done": 0, "failed": 0, "current": None, "current_symbol": None,
             "resync": body.get("resync_persistent") is True,
             "total_seconds": None, "last_seconds": None,
+            "prefetch": prefetch,
         })
     with CONTINUATION_FETCH_LOCK:
         with CONTINUATION_STATE_LOCK:
@@ -1807,7 +1904,8 @@ def api_continuation_portfolio_run():
                           "resync": body.get("resync_persistent") is True,
                           "resync_reason": body.get("resync_reason")}
                 CONTINUATION_ACTIVE_MANY[key] = dict(active)
-            response = _api_backtest_run_impl(cfg, active)
+            response = _api_backtest_run_impl(
+                cfg, active, df_override=frames.get((cfg["symbol"], cfg["interval"])))
             payload = response.get_json()
             item = {"key": key, "symbol": cfg["symbol"], "interval": cfg["interval"],
                     "ok": bool(payload and payload.get("ok")), "data": payload,
@@ -1827,10 +1925,12 @@ def api_continuation_portfolio_run():
             "busy": False, "done": len(results), "current": None, "current_symbol": None,
             "finished": finished, "total_seconds": seconds, "last_seconds": seconds,
             "failed": sum(1 for item in results if not item.get("ok")),
+            "prefetch": prefetch,
         })
     return jsonify({"ok": any(item["ok"] for item in results), "results": results,
                     "completed": sum(1 for item in results if item.get("data") is not None),
-                    "requested": len(configs), "seconds": seconds})
+                    "requested": len(configs), "seconds": seconds,
+                    "prefetch": prefetch})
 
 
 @research_bp.route("/api/continuation/portfolio/progress", methods=["GET"])
