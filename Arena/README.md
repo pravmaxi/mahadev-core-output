@@ -61,4 +61,4 @@ Yahoo requests are serialized across Scanner/Backtest and Paper/Live to avoid yf
 
 lsof -ti :8020 | xargs kill -9
 
-3
+4
