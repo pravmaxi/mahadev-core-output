@@ -5,12 +5,34 @@ proof that it works. Newest entry first. This file is updated in the same commit
 it is never out of date.
 
 Build: installer `Mahadev_Continuation_COMPLETE.command`, 38 payload entries.
-Current SHA-256: `ab6279578afb26cea56ee91dd976481ca00908b399ceeb2bc35f860cbfc9f520`
+Current SHA-256: `1ac004fc1ee5aff80c55ca068c4db6d8b816930f9923eea8588e7034786873a2`
 Tests: 212 passing (`python -m unittest discover -s . -p 'test_*.py'`).
 
 ---
 
-## Next — one-pass candle prefetch: a scan is now seconds, not minutes
+## Next — the second sequential fetch loop (and per-bar pandas loops)
+
+Reported: still the same timing after the candle batching.
+
+Correct: the first fix only batched **candles**. The scan then ran a second sequential loop fetching the **quote** for
+each symbol with its own `yf.download` (`get_live_quote`), and the local compute held two per-bar pandas loops.
+
+| File | Change |
+|---|---|
+| `Arena/research_data.py` | New `get_live_quotes(symbols, volume_starts)` — one multi-symbol 1m request returning the same timestamped quote contract as `get_live_quote` (last usable close, timestamp, forming-bar volume, `volume_complete`) |
+| `Arena/research_routes.py` | `_continuation_prefetch_quotes` + quote prefetch before the symbol loop; `_api_backtest_run_impl(..., raw_quote)`; `_continuation_quote` split into fetch + `_continuation_quote_validate`, with `_continuation_quote_from_raw` validating batched quotes through the identical code, so tradability cannot diverge; per-symbol fallback for anything unquoted |
+| `Arena/indicators/common.py` | `heikin_ashi` evaluates the HA-Open recurrence on a float list instead of `ha.loc[index, "Open"]` per bar — 310ms → 0.5ms at 1,950 bars, output exactly equal. A closed-form expansion was tried first and **rejected**: it differed in the last bit (1.4e-14), which `live_engine._fast_math_ok()` correctly flagged |
+| `Arena/research_backtest.py` | `candles_out` reads column arrays instead of four `df[col].iloc[i]` per bar (output assembly only) |
+| `Arena/live_engine.py`, `Arena/paper_engine.py` | `common:heikin_ashi` fingerprint restamped after the equality proof (both tables) |
+| `Arena/test_continuation_ltp.py`, docs, FULL copies | `raw_quote`/prefetch stubs in tests, documented, synced byte-identical |
+
+Proof: `_fast_math_ok()` → `{checked: True, ha: True, wt: True, why: ''}`; `logic_changes()` → `[]` for both engines;
+Heikin-Ashi equal to the reference at 1/2/3/5/40/500/1950/5000/20000 rows; 31-symbol scan → **2 Yahoo requests**
+(1 candles + 1 quotes) instead of 62, 16.5s vs 27.4s in the simulated-latency harness, 31/31 answered. 212/212 tests.
+
+---
+
+## 3131649 — one-pass candle prefetch: a scan is now seconds, not minutes
 
 Asked why a 31-symbol scan takes so long, and whether periodic scans should stop re-running the full backtest.
 

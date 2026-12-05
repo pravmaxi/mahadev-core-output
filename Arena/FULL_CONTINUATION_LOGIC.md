@@ -262,6 +262,27 @@ Preview or Paper Trading simulations and does not affect fills or ledger account
 - This is deliberately the whole optimisation: periodic scans still recompute the ledger from real candles, so profit
   target, stop and pending levels can never drift from the "Recalculated Backtest" view.
 
+## Where a portfolio scan spends its time
+
+Three separate sequential costs were removed; the strategy math itself is unchanged.
+
+1. **Candles** — `_continuation_prefetch_candles` fetches every active symbol in one `download_batch` per
+   `(interval, period)` and hands each run a `df_override` (see "One-pass candle prefetch").
+2. **Quotes** — `_continuation_prefetch_quotes` + `research_data.get_live_quotes` fetch every symbol's timestamped 1m
+   quote from **one** multi-symbol request, with the same last-usable-close, timestamp, forming-bar volume and
+   `volume_complete` semantics as the single-symbol path. `_continuation_quote` is now the single-symbol fetch plus
+   `_continuation_quote_validate`, and `_continuation_quote_from_raw` validates a batched quote through the identical
+   code path, so tradability rules cannot diverge. Anything the batch cannot quote falls back per symbol.
+3. **Local compute** — two per-bar pandas lookups dominated the remainder and were replaced without changing any number:
+   `indicators.common.heikin_ashi` iterated a float recurrence on a list instead of `ha.loc[index, "Open"]` per bar
+   (≈310ms → ≈0.5ms for 1,950 bars, exactly equal output), and `research_backtest`'s `candles_out` assembly reads column
+   arrays instead of four `df[col].iloc[i]` calls per bar.
+
+`live_engine._fast_math_ok()` and `paper_engine` verify Heikin-Ashi and WaveTrend equality at runtime, so a future
+optimisation that changes a value shows up immediately; the `common:heikin_ashi` fingerprint was restamped in both
+`HEALTH_REVIEWED` tables after the change was proven exactly equal (and a closed-form geometric expansion that differed
+in the last bit was rejected for that reason).
+
 ## Scan progress and timing
 
 - A portfolio scan is a single long POST, so the page cannot infer progress from it. `GET

@@ -1379,7 +1379,7 @@ class PerSymbolSettingsUiTests(unittest.TestCase):
                 {"symbol": "AAPL", "interval": "1m"},
             ]}
 
-            def fake_impl(cfg, active, df_override=None):
+            def fake_impl(cfg, active, df_override=None, raw_quote=None):
                 time.sleep(0.05)
                 class Response:
                     def get_json(self):
@@ -1458,7 +1458,7 @@ class PerSymbolSettingsUiTests(unittest.TestCase):
             try:
                 with _patch.object(routes, "download_batch", fake_batch), \
                      _patch.object(routes, "download", fake_single), \
-                     _patch.object(routes, "get_live_quote", lambda *a, **k: None):
+                     _patch.object(routes, "_continuation_prefetch_quotes", lambda configs, reqs: {}):
                     first = client.post("/research/api/continuation/portfolio/run", json=body).get_json()
                 # One multi-symbol request, not one request per symbol.
                 self.assertEqual(calls["batch"], 1)

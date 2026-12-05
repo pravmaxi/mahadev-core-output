@@ -345,6 +345,82 @@ def get_live_ltp(symbols, preserve_precision=False):
     return out
 
 
+def get_live_quotes(symbols, volume_starts=None, preserve_precision=False):
+    """Timestamped 1m quotes for many symbols from one Yahoo request.
+
+    ``get_live_quote`` issues one ``_yf_download`` per symbol, so a 31-symbol
+    scan spent another ~7 minutes fetching quotes sequentially after already
+    paying for candles. The semantics here are identical - the last usable 1m
+    close, its timestamp, the forming-bar volume and ``volume_complete`` - but
+    every symbol is served from a single multi-symbol download. Each symbol is
+    validated exactly as the single-symbol path does; a symbol without a usable
+    1m series simply has no entry, and the caller falls back for it alone.
+    """
+    symbols = [str(symbol or "").strip() for symbol in (symbols or [])]
+    symbols = [symbol for symbol in symbols if symbol]
+    if not symbols:
+        return {}
+    volume_starts = volume_starts or {}
+    needs_volume = any(volume_starts.get(symbol) for symbol in symbols)
+    # Forming-bar volume needs the wider 5d window, exactly like the single path.
+    period = "5d" if needs_volume else "1d"
+    out = {}
+    try:
+        frames = _yf_download(symbols, period=period, interval="1m", group_by="ticker",
+                              progress=False, auto_adjust=False, threads=True, timeout=20)
+    except Exception as exc:
+        print("⚠️ batched 1m quote failed for %d symbol(s): %s" % (len(symbols), exc))
+        return out
+    if frames is None or frames.empty:
+        return out
+    for symbol in symbols:
+        try:
+            if len(symbols) == 1:
+                sub = frames
+            elif hasattr(frames.columns, "levels") and symbol in frames.columns.get_level_values(0):
+                sub = frames[symbol]
+            else:
+                continue
+            flat = _flatten(sub.copy())
+            if "Close" not in flat.columns:
+                continue
+            valid = flat.loc[flat["Close"].notna()]
+            if valid.empty:
+                continue
+            index = valid.index
+            last_t = index[-1]
+            price = float(valid["Close"].iloc[-1])
+            if not math.isfinite(price) or price <= 0:
+                continue
+            result = {
+                "ltp": price if preserve_precision else round(price, 2),
+                "quote_time": last_t.isoformat(),
+                "quote_source": "1m",
+                "bar_volume": None,
+                "volume_complete": None,
+            }
+            volume_start = volume_starts.get(symbol)
+            if volume_start:
+                start = pd.Timestamp(volume_start)
+                end = pd.Timestamp(last_t)
+                if start.tzinfo is None and end.tzinfo is not None:
+                    start = start.tz_localize(end.tzinfo)
+                elif start.tzinfo is not None and end.tzinfo is None:
+                    start = start.tz_convert(None)
+                else:
+                    start = start.tz_convert(end.tzinfo) if end.tzinfo is not None else start
+                selected = valid.loc[(index >= start) & (index <= end)]
+                complete = bool(len(selected) and any(
+                    abs((pd.Timestamp(stamp) - start).total_seconds()) < 1 for stamp in selected.index))
+                if "Volume" in selected.columns and len(selected) and not selected["Volume"].isna().any():
+                    result["bar_volume"] = float(selected["Volume"].sum())
+                result["volume_complete"] = complete
+            out[symbol] = result
+        except Exception as exc:
+            print("⚠️ batched quote for %s skipped: %s" % (symbol, exc))
+    return out
+
+
 def get_live_quote(symbol, volume_start=None, preserve_precision=False):
     """Return a timestamped 1m quote, optionally with forming-bar volume.
 

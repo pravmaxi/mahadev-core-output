@@ -596,8 +596,31 @@ def _continuation_quote(symbol, volume_start=None):
     if symbol.endswith(".NS") and symbol[:-3] in _SYMBOL_MAP:
         symbol = symbol[:-3]
     quote_symbol = _SYMBOL_MAP.get(symbol, symbol)
-    # Do not round away a threshold crossing; the browser can format for display.
-    preserve = True
+    if not quote_symbol:
+        return {"ltp": None, "ltp_status": "invalid_symbol", "ltp_symbol": symbol}
+    try:
+        raw = get_live_quote(quote_symbol, volume_start=volume_start, preserve_precision=True)
+    except Exception as exc:
+        print("⚠️ Continuation quote failed for %s: %s" % (quote_symbol, exc))
+        raw = {"ltp": None, "quote_time": None, "quote_source": "error"}
+    return _continuation_quote_validate(symbol, raw)
+
+
+def _continuation_quote_from_raw(symbol, raw):
+    """Same validation as _continuation_quote, for a batched quote."""
+    from research_data import _SYMBOL_MAP
+    symbol = str(symbol or "").strip().upper()
+    if not symbol or len(symbol) > 100:
+        return {"ltp": None, "ltp_status": "invalid_symbol", "ltp_symbol": symbol}
+    if symbol.endswith(".NS") and symbol[:-3] in _SYMBOL_MAP:
+        symbol = symbol[:-3]
+    return _continuation_quote_validate(symbol, raw)
+
+
+def _continuation_quote_validate(symbol, raw):
+    """Turn one raw 1m quote into the tradable/displayable quote contract."""
+    from research_data import _SYMBOL_MAP
+    quote_symbol = _SYMBOL_MAP.get(symbol, symbol)
     received_epoch = time.time()
     received_at = datetime.fromtimestamp(received_epoch, timezone.utc).isoformat()
     base = {
@@ -605,7 +628,6 @@ def _continuation_quote(symbol, volume_start=None):
         "quote_max_age_seconds": 180, "bar_volume": None, "volume_complete": False,
     }
     try:
-        raw = get_live_quote(quote_symbol, volume_start=volume_start, preserve_precision=preserve)
         # Separate the actual response time from the legacy quote_received_at
         # request-start value used by fills; diagnostics must not alter fills.
         quote_response_at = datetime.now(timezone.utc).isoformat()
@@ -1626,6 +1648,33 @@ def api_backtest_run():
     return _api_backtest_run_impl()
 
 
+# ── One-pass quote prefetch for portfolio scans ────────────────────────────
+# Candles were batched first; the scan still spent a second sequential pass on
+# quotes (one 1m download per symbol). This collects the same timestamped 1m
+# quotes in one request and keeps the single-symbol path for anything missing.
+
+
+def _continuation_prefetch_quotes(configs, requirements):
+    """Batch the scan's own quote fetch; returns {symbol: raw quote dict}."""
+    symbols, volume_starts = [], {}
+    for cfg in configs:
+        symbol = str(cfg.get("symbol") or "")
+        if not symbol or symbol in symbols:
+            continue
+        symbols.append(symbol)
+        start = (requirements.get(symbol) or {}).get("volume_start")
+        if start:
+            volume_starts[symbol] = start
+    if not symbols:
+        return {}
+    from research_data import get_live_quotes
+    try:
+        return get_live_quotes(symbols, volume_starts=volume_starts, preserve_precision=True) or {}
+    except Exception as exc:
+        print(f"⚠️ batched quote prefetch failed: {exc}")
+        return {}
+
+
 # ── Shared one-pass candle prefetch for portfolio scans ────────────────────
 # A portfolio scan used to fetch one symbol at a time: 31 symbols meant 31
 # sequential Yahoo round trips (~8 minutes for 1m/5d). Yahoo accepts a single
@@ -1718,7 +1767,7 @@ def _continuation_prefetch_candles(rows):
     return converted, report
 
 
-def _api_backtest_run_impl(body=None, continuation_active=None, df_override=None):
+def _api_backtest_run_impl(body=None, continuation_active=None, df_override=None, raw_quote=None):
     global CONTINUATION_ACTIVE
     continuation_request = continuation_active is not None
     body = body if body is not None else (request.get_json(silent=True) or {})
@@ -1791,7 +1840,8 @@ def _api_backtest_run_impl(body=None, continuation_active=None, df_override=None
                     if continuation_active is None or not _continuation_active_matches(continuation_active):
                         return jsonify({"ok": False, "stopped": True,
                                         "error": "Scan stopped; its recalculated result was not committed."}), 409
-                quote = _continuation_quote(body.get("symbol", "HAL.NS"), volume_start)
+                quote = (_continuation_quote_from_raw(body.get("symbol", "HAL.NS"), raw_quote)
+                         if raw_quote else _continuation_quote(body.get("symbol", "HAL.NS"), volume_start))
                 with CONTINUATION_STATE_LOCK:
                     if continuation_active is None or not _continuation_active_matches(continuation_active):
                         return jsonify({"ok": False, "stopped": True,
@@ -1873,6 +1923,19 @@ def api_continuation_portfolio_run():
     # One multi-symbol fetch instead of one request per symbol. This is the
     # difference between ~8 minutes and well under a minute for 31 1m symbols.
     frames, prefetch = _continuation_prefetch_candles(configs)
+    # Same idea for the scan's own quote: one multi-symbol 1m request instead of
+    # one per symbol. Symbols the batch could not quote fall back individually.
+    requirements, quote_frames = {}, {}
+    for cfg in configs:
+        try:
+            requirements[cfg["symbol"]] = CONTINUATION_ENGINE.quote_requirements(
+                context_key(cfg)) or {}
+        except Exception:
+            requirements[cfg["symbol"]] = {}
+    if requirements:
+        quote_frames = _continuation_prefetch_quotes(configs, requirements)
+    prefetch = dict(prefetch)
+    prefetch["quotes"] = len(quote_frames)
     with CONTINUATION_STATE_LOCK:
         CONTINUATION_PORTFOLIO_PROGRESS.clear()
         CONTINUATION_PORTFOLIO_PROGRESS.update({
@@ -1905,7 +1968,8 @@ def api_continuation_portfolio_run():
                           "resync_reason": body.get("resync_reason")}
                 CONTINUATION_ACTIVE_MANY[key] = dict(active)
             response = _api_backtest_run_impl(
-                cfg, active, df_override=frames.get((cfg["symbol"], cfg["interval"])))
+                cfg, active, df_override=frames.get((cfg["symbol"], cfg["interval"])),
+                raw_quote=quote_frames.get(cfg["symbol"]))
             payload = response.get_json()
             item = {"key": key, "symbol": cfg["symbol"], "interval": cfg["interval"],
                     "ok": bool(payload and payload.get("ok")), "data": payload,
