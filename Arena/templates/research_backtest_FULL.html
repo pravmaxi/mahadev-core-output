@@ -578,17 +578,20 @@
     {% endif %}
     <!-- Primary Continuation workflow: Trades, All signals, Paper Preview, JSON viewers. -->
     {% if continuation %}
-    <details id="continuationTradesDisclosure" style="margin-top:12px;background:var(--panel);border:1px solid var(--border);border-radius:8px;padding:10px">
-      <summary style="cursor:pointer;font-weight:600">Trades · show / hide</summary>
-      <details class="infoHelp" style="margin-top:8px"><summary class="infoIcon" aria-label="About Trades, open P&L and analytics">i</summary><div class="infoHelpBody">Open P&amp;L uses the last accepted fresh LTP after a poll, otherwise the strategy candle close; with Heikin Ashi that fallback can be synthetic. Equity chart still shows the recalculated backtest, not the persistent ledger. Completed-trade WT analysis excludes open positions. Valid LTP crossings update the persistent Trades view immediately.</div></details>
-      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px">
+    <section id="continuationHistoryScopeBar" aria-label="History view scope" style="margin-top:12px;background:var(--panel);border:1px solid var(--border);border-radius:8px;padding:10px">
+      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+        <b style="font-weight:600">History view</b>
         <label class="lbl" for="continuationHistoryScope">Show</label>
         <select id="continuationHistoryScope" class="inp">
           <option value="latest">Latest trade + signal per symbol (compact)</option>
-          <option value="full">Every trade + signal for every symbol (full)</option>
+          <option value="full">Every trade + signal for every symbol (full history)</option>
         </select>
         <span id="continuationHistoryScopeNote" class="mut" style="font-size:11px"></span>
       </div>
+    </section>
+    <details id="continuationTradesDisclosure" style="margin-top:12px;background:var(--panel);border:1px solid var(--border);border-radius:8px;padding:10px">
+      <summary style="cursor:pointer;font-weight:600">Trades · show / hide</summary>
+      <details class="infoHelp" style="margin-top:8px"><summary class="infoIcon" aria-label="About Trades, open P&L and analytics">i</summary><div class="infoHelpBody">Open P&amp;L uses the last accepted fresh LTP after a poll, otherwise the strategy candle close; with Heikin Ashi that fallback can be synthetic. Equity chart still shows the recalculated backtest, not the persistent ledger. Completed-trade WT analysis excludes open positions. Valid LTP crossings update the persistent Trades view immediately.</div></details>
       <div id="continuationTradeHistoryPicker" hidden style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px;padding:7px;border:1px solid var(--border);border-radius:6px">
         <label class="lbl" for="continuationTradeHistoryMode">History source</label>
         <select id="continuationTradeHistoryMode" class="inp">
@@ -4502,7 +4505,19 @@ if (CONTINUATION && $('continuationHistoryScope')) $('continuationHistoryScope')
   continuationPortfolioExpandedKey = null;
   continuationRenderHistoryScope();
   renderContinuationPortfolio();
+  // Expanding the tables is the point of choosing the full history: show them.
+  if (continuationHistoryScope === 'full') {
+    $('continuationTradesDisclosure').open = true;
+    $('continuationSignalsDisclosure').open = true;
+  }
 });
+// A remembered full-history choice should not start collapsed on reload.
+try {
+  if (CONTINUATION && continuationHistoryScope === 'full') {
+    $('continuationTradesDisclosure').open = true;
+    $('continuationSignalsDisclosure').open = true;
+  }
+} catch(e) {}
 let continuationPortfolioAggregate = true;
 let continuationPortfolioBusy = false;
 let continuationScanButtonTimer = null;

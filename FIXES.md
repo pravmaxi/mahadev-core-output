@@ -5,11 +5,25 @@ proof that it works. Newest entry first. This file is updated in the same commit
 it is never out of date.
 
 Build: installer `Mahadev_Continuation_COMPLETE.command`, 41 payload entries.
-Current SHA-256: `f2f3058442212ff047916f7ba88f8ca74676a9a1ce7ef1e0d4ba3bbb5c458e73`
-Tests: 254 passing (`python -m unittest discover -s . -p 'test_*.py'`).
+Current SHA-256: `f8b1c504a14486f96409f5886b8016bd6c96217096904449c01554860f8d2ef3`
+Tests: 258 passing (`python -m unittest discover -s . -p 'test_*.py'`).
 Last shipped commits: `a0403c9` (missing FULL copies + `test_full_aliases.py`).
 
 ---
+
+## 1b — The setting existed but sat inside the collapsed Trades box
+
+Reported again, with a screenshot: the Continuation page showed `Trades · latest per symbol · show / hide`
+collapsed below In Process, and no such setting anywhere on screen.
+
+Cause: I had put the `Show` control **inside** `<details id="continuationTradesDisclosure">`. Because Trades
+defaults to collapsed, the setting was rendered but never visible — the one place the user looked (the row of
+blocks) still showed nothing. Correct diagnosis, wrong placement.
+
+Now a separate, always-visible bar `#continuationHistoryScopeBar` sits **between In Process and Trades**,
+headed **History view — Show**. It is no longer inside any disclosure, so no collapsed box can hide it.
+Choosing the full history also opens both the Trades and All signals tables, and a remembered full choice
+opens them on reload too, so the rows you asked for are on screen immediately.
 
 ## 1 — "Where is the setting that shows the whole history?"
 
@@ -52,7 +66,7 @@ gives the scan enough bars to produce a long signal list.
 
 Files: `Arena/templates/research_backtest.html` (+ byte-identical `FULL_research_backtest.html`,
 `research_backtest_FULL.html`), new `Arena/test_continuation_history_view.py` (+ its two FULL copies).
-Tests: 254 passing, including 6 new ones that fail if the expanded branch stops calling `renderEvents`, if the
+Tests: 258 passing, including 8 new ones that fail if the expanded branch stops calling `renderEvents`, if the
 `Show` control disappears or gains a `hidden` attribute, if full scope stops keeping every row, or if a second
 `id="eventsWrap"` ever reappears (a duplicate id would make `renderEvents` write into a dead node).
 

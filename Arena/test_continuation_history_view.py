@@ -52,12 +52,28 @@ class HistoryViewTests(unittest.TestCase):
         control = self.html.split('id="continuationHistoryScope"', 1)[1].split('</select>', 1)[0]
         self.assertIn('value="latest"', control)
         self.assertIn('value="full"', control)
-        self.assertIn('Every trade + signal for every symbol', control)
+        self.assertIn('Every trade + signal for every symbol (full history)', control)
 
     def test_history_scope_control_is_not_hidden_behind_expansion(self):
         # The picker may stay bound to expansion; the scope control may not.
         marker = self.html.split('id="continuationHistoryScope"', 1)[0].rsplit('<div', 1)[1]
         self.assertNotIn('hidden', marker)
+
+    def test_history_scope_control_sits_outside_the_collapsible_trades_box(self):
+        # It used to live inside <details id="continuationTradesDisclosure">,
+        # so with Trades collapsed the setting was invisible on screen.
+        bar = self.html.index('id="continuationHistoryScopeBar"')
+        trades = self.html.index('id="continuationTradesDisclosure"')
+        select = self.html.index('id="continuationHistoryScope"')
+        self.assertLess(bar, trades)
+        self.assertLess(select, trades)
+        self.assertEqual(self.html.count('id="continuationHistoryScope"'), 1)
+
+    def test_full_scope_expands_both_tables(self):
+        self.assertIn("if (continuationHistoryScope === 'full') {", self.source)
+        block = self.source.split("if (continuationHistoryScope === 'full') {", 1)[1].split('}', 1)[0]
+        self.assertIn("$('continuationTradesDisclosure').open = true;", block)
+        self.assertIn("$('continuationSignalsDisclosure').open = true;", block)
 
     def test_aggregate_render_reads_the_scope(self):
         self.assertIn("continuationHistoryScope === 'full'", self.source)
