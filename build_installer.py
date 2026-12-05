@@ -8,7 +8,8 @@ FILES = ['app.py','backtest.py','data.py','live_engine.py','paper_engine.py','pa
  'templates/research_backtest.html','templates/research_base.html','templates/research_scanner.html',
  'test_arena.py','test_paper_preview.py','test_paper_profiles.py','test_paper_sessions.py',
  'test_continuation_json_paper.py','test_continuation_json_paper_FULL.py','test_continuation_ltp.py',
- 'test_continuation_ltp_FULL.py','test_research_continuation.py','indicators/__init__.py',
+ 'test_continuation_ltp_FULL.py','test_research_continuation.py','test_full_aliases.py',
+ 'indicators/__init__.py',
  'indicators/chandelier.py','indicators/common.py','indicators/support_resistance.py','indicators/t3.py',
  'indicators/wavetrend.py']
 buf = io.BytesIO(); stamp = datetime.datetime(2026, 12, 2, 0, 0, 0)

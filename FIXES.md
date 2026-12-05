@@ -4,13 +4,34 @@ Every change in this repository is recorded here with the exact files, the chang
 proof that it works. Newest entry first. This file is updated in the same commit as the fix, so
 it is never out of date.
 
-Build: installer `Mahadev_Continuation_COMPLETE.command`, 38 payload entries.
-Current SHA-256: `1ac004fc1ee5aff80c55ca068c4db6d8b816930f9923eea8588e7034786873a2`
+Build: installer `Mahadev_Continuation_COMPLETE.command`, 39 payload entries.
+Current SHA-256: `8828e7499583818fe3762b6424324007f8014a1f72a93ddc7a8e83b1d15c0fa5`
 Tests: 212 passing (`python -m unittest discover -s . -p 'test_*.py'`).
 
 ---
 
-## Next — the second sequential fetch loop (and per-bar pandas loops)
+## Next — files that shipped without a FULL copy
+
+Reported: "`Arena/live_engine.py`, `Arena/paper_engine.py` — no full file found in right side viewer".
+
+Correct. The FULL_* / *_FULL convention had only ever been applied to Continuation-facing files, so **13 shipped files
+had no alias at all** — including `live_engine.py` and `paper_engine.py`, the two files whose `HEALTH_REVIEWED`
+fingerprint tables I restamped. The files were inside the installer, but there was no full copy to open or review.
+
+| File | Change |
+|---|---|
+| `Arena/*_FULL.py` (26 new) | `app_FULL.py`, `backtest_FULL.py`, `data_FULL.py`, `live_engine_FULL.py`, `paper_engine_FULL.py`, `paper_profiles_FULL.py`, `research_autotest_FULL.py`, `research_batch_FULL.py`, `settings_FULL.py`, `sheets_FULL.py`, `test_arena_FULL.py`, `test_paper_preview_FULL.py`, `test_paper_profiles_FULL.py`, `test_paper_sessions_FULL.py`, `test_research_continuation_FULL.py`, `indicators/{__init__,chandelier,support_resistance,t3,wavetrend}_FULL.py`, `templates/FULL_*.html` |
+| `Arena/research_backtest_FULL.py` | Resynced (drifted, not missing) |
+| `Arena/test_full_aliases.py` (+ FULL copies) | New guard: reads the installer's own `FILES` list and asserts every shipped file has a byte-identical alias; names `live_engine.py`/`paper_engine.py` explicitly as the regression case |
+| `build_installer.py` | `test_full_aliases.py` added to the payload (39 files) |
+
+Proof: coverage check over the payload list — `missing: []`, `mismatched: []`, "every shipped file has a byte-identical
+FULL alias: True"; `cmp live_engine.py live_engine_FULL.py` and `cmp paper_engine.py paper_engine_FULL.py` both clean;
+`test_full_aliases` 3/3; full suite 242/242.
+
+---
+
+## afc62a0 — the second sequential fetch loop (and per-bar pandas loops)
 
 Reported: still the same timing after the candle batching.
 

@@ -1433,12 +1433,19 @@ def run(symbol, interval="1h", period="6mo", df_override=None,
         "vol":     sum(1 for e in events if any("Vol" in r for r in e["filter_reasons"])),
     }
 
+    # Build the candle list from column arrays rather than four pandas lookups
+    # per bar; this is output assembly only and the values are identical.
+    candle_index = [str(stamp) for stamp in df.index]
+    open_values = df["Open"].to_numpy(dtype="float64")
+    high_values = df["High"].to_numpy(dtype="float64")
+    low_values = df["Low"].to_numpy(dtype="float64")
+    close_values = df["Close"].to_numpy(dtype="float64")
     candles_out = [{
-        "t": str(df.index[i]),
-        "o": round(float(df["Open"].iloc[i]), 2),
-        "h": round(float(df["High"].iloc[i]), 2),
-        "l": round(float(df["Low"].iloc[i]), 2),
-        "c": round(float(df["Close"].iloc[i]), 2),
+        "t": candle_index[i],
+        "o": round(float(open_values[i]), 2),
+        "h": round(float(high_values[i]), 2),
+        "l": round(float(low_values[i]), 2),
+        "c": round(float(close_values[i]), 2),
     } for i in range(n)]
 
     events_out = [{
