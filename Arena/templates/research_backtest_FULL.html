@@ -579,27 +579,29 @@
     <!-- Primary Continuation workflow: Trades, All signals, Paper Preview, JSON viewers. -->
     {% if continuation %}
     <section id="continuationHistoryScopeBar" aria-label="History view scope" style="margin-top:12px;background:var(--panel);border:1px solid var(--border);border-radius:8px;padding:10px">
-      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+      <div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap">
         <b style="font-weight:600">History view</b>
-        <label class="lbl" for="continuationHistoryScope">Show</label>
-        <select id="continuationHistoryScope" class="inp">
-          <option value="latest">Latest trade + signal per symbol (compact)</option>
-          <option value="full">Every trade + signal for every symbol (full history)</option>
-        </select>
+        <span style="display:flex;gap:6px;align-items:center">
+          <label class="lbl" for="continuationHistoryScope">Show</label>
+          <select id="continuationHistoryScope" class="inp">
+            <option value="latest">Latest trade + signal per symbol (compact)</option>
+            <option value="full">Every trade + signal for every symbol (full history)</option>
+          </select>
+        </span>
+        <span style="display:flex;gap:6px;align-items:center">
+          <label class="lbl" for="continuationHistorySource">Trades from</label>
+          <select id="continuationHistorySource" class="inp">
+            <option value="backtest">Backtest history · every simulated trade</option>
+            <option value="ledger">LTP ledger · only real simulated fills</option>
+          </select>
+        </span>
         <span id="continuationHistoryScopeNote" class="mut" style="font-size:11px"></span>
       </div>
+      <div id="continuationTradesExplanation" class="mut" style="font-size:11px;margin-top:6px"></div>
     </section>
     <details id="continuationTradesDisclosure" style="margin-top:12px;background:var(--panel);border:1px solid var(--border);border-radius:8px;padding:10px">
       <summary style="cursor:pointer;font-weight:600">Trades · show / hide</summary>
       <details class="infoHelp" style="margin-top:8px"><summary class="infoIcon" aria-label="About Trades, open P&L and analytics">i</summary><div class="infoHelpBody">Open P&amp;L uses the last accepted fresh LTP after a poll, otherwise the strategy candle close; with Heikin Ashi that fallback can be synthetic. Equity chart still shows the recalculated backtest, not the persistent ledger. Completed-trade WT analysis excludes open positions. Valid LTP crossings update the persistent Trades view immediately.</div></details>
-      <div id="continuationTradeHistoryPicker" hidden style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px;padding:7px;border:1px solid var(--border);border-radius:6px">
-        <label class="lbl" for="continuationTradeHistoryMode">History source</label>
-        <select id="continuationTradeHistoryMode" class="inp">
-          <option value="ledger">Persistent ledger · actual simulated fills</option>
-          <option value="backtest">Recalculated Backtest · all hypothetical trades</option>
-        </select>
-        <span id="continuationTradeHistoryNote" class="mut" style="font-size:11px"></span>
-      </div>
       <div id="tradesWrap" style="margin-top:8px"></div>
     </details>
     <details id="continuationSignalsDisclosure" style="margin-top:12px;background:var(--panel);border:1px solid var(--border);border-radius:8px;padding:10px">
@@ -2582,8 +2584,10 @@ async function requestContinuationCommonReset(){
     updateAppliedStatus();
   }
 }
-if (CONTINUATION) $('continuationTradeHistoryMode').addEventListener('change', () => {
-  continuationTradeHistoryMode = $('continuationTradeHistoryMode').value === 'backtest' ? 'backtest' : 'ledger';
+if (CONTINUATION && $('continuationHistorySource')) $('continuationHistorySource').addEventListener('change', () => {
+  continuationTradeHistoryMode = $('continuationHistorySource').value === 'ledger' ? 'ledger' : 'backtest';
+  try { localStorage.setItem(CONTINUATION_TRADE_SOURCE_KEY, continuationTradeHistoryMode); } catch(e) {}
+  continuationRenderHistoryScope();
   renderContinuationPortfolio();
 });
 if (CONTINUATION) $('continuationActionSymbol').addEventListener('change', () => {
@@ -4474,7 +4478,17 @@ let continuationSymbolRows = [];
 let continuationPortfolioResults = {};
 let continuationPortfolioExpandedKey = null;
 let continuationActionTargetKey = null;
-let continuationTradeHistoryMode = 'ledger';
+// Which trade list the Trades block shows. "backtest" is the complete
+// recalculated simulation for the context; "ledger" is the persistent
+// Continuation ledger, which only ever holds real LTP fills and is therefore
+// empty until a first fill happens. Default to the complete list so an empty
+// Trades block can never be mistaken for broken rendering.
+let continuationTradeHistoryMode = 'backtest';
+const CONTINUATION_TRADE_SOURCE_KEY = 'continuation_trade_source';
+try {
+  const savedTradeSource = localStorage.getItem(CONTINUATION_TRADE_SOURCE_KEY);
+  if (savedTradeSource === 'backtest' || savedTradeSource === 'ledger') continuationTradeHistoryMode = savedTradeSource;
+} catch(e) {}
 // The Trades / All signals blocks have two scopes: the compact default that
 // shows one row per symbol, and the full history the breakdown view shows for
 // an expanded symbol. Exposed as a control so the behaviour is a visible choice
@@ -4486,16 +4500,36 @@ try {
   if (savedScope === 'full' || savedScope === 'latest') continuationHistoryScope = savedScope;
 } catch(e) {}
 function continuationHistoryScopeNoteText(){
-  const source = ' Trade source (persistent ledger vs recalculated backtest) is chosen inside a symbol: click a symbol row and the Trade history picker appears above its Trades table.';
-  return (continuationHistoryScope === 'full'
-    ? 'Full: every trade and signal for every active symbol; click a row to shrink or expand one symbol.'
-    : 'Compact: one row per symbol (its newest trade and newest signal). Switch to Full to see everything.') + ' Changing the scope returns to the all-symbols list.' + source;
+  return continuationHistoryScope === 'full'
+    ? 'Full: every trade and signal for every active symbol; click a row to shrink or expand one symbol. Changing the scope returns to the all-symbols list.'
+    : 'Compact: one row per symbol (its newest trade and newest signal). Switch to Full to see everything. Changing the scope returns to the all-symbols list.';
+}
+// Explain an empty Trades block instead of printing a bare "No trades." — the
+// two lists are different data and only one of them is empty by design.
+function continuationTradesExplanationText(trades, ctx, notes){
+  const count = (trades || []).length;
+  const where = ctx ? ` · ${ctx}` : '';
+  // The engine reports why entries were refused (for example a quantity that
+  // costs more than the capital). Without this an empty Trades block looks
+  // like a rendering bug instead of a sizing problem.
+  const why = (notes || []).filter(Boolean).join(' ');
+  if (!count && why) return `No trades${where}. ${why}`;
+  if (continuationTradeHistoryMode === 'ledger') {
+    return count
+      ? `LTP ledger${where}: ${count} real simulated fill(s). This is the persistent Continuation ledger.`
+      : `LTP ledger${where}: no fills yet — the ledger only records real LTP entries/exits, so it stays empty until a level is actually crossed. Choose "Backtest history" above to see every simulated trade.`;
+  }
+  return count
+    ? `Backtest history${where}: ${count} simulated trade(s), read only. Not LTP fills and never written to the ledger.`
+    : `Backtest history${where}: this context produced no simulated trades for the selected period. Try a longer Period (for example 2y on 1h/1d) so the strategy has more bars.`;
 }
 function continuationRenderHistoryScope(){
   const select = $('continuationHistoryScope');
   const note = $('continuationHistoryScopeNote');
   if (select) select.value = continuationHistoryScope;
   if (note) note.textContent = continuationHistoryScopeNoteText();
+  const source = $('continuationHistorySource');
+  if (source) source.value = continuationTradeHistoryMode;
 }
 if (CONTINUATION && $('continuationHistoryScope')) $('continuationHistoryScope').addEventListener('change', () => {
   continuationHistoryScope = $('continuationHistoryScope').value === 'full' ? 'full' : 'latest';
@@ -5192,9 +5226,13 @@ function continuationReportPendingSymbols(){
     + 'Each symbol is fetched one at a time, so a long list takes a while.';
 }
 function continuationPortfolioEntry(key){ return continuationPortfolioResults[key] || null; }
-function continuationPortfolioDecorateTrades(entry){
-  return ((entry.data && entry.data.trades) || []).map(trade => ({
-    ...trade, symbol:entry.symbol, tf:entry.interval, ltp:entry.data.continuation?.ltp,
+function continuationPortfolioDecorateTrades(entry, source){
+  const data = entry.data || {};
+  const list = (source || continuationTradeHistoryMode) === 'backtest'
+    ? (data.backtest_trades || [])
+    : (data.trades || []);
+  return list.map(trade => ({
+    ...trade, symbol:entry.symbol, tf:entry.interval, ltp:data.continuation?.ltp,
     _portfolioKey:entry.key,
   }));
 }
@@ -5293,13 +5331,6 @@ function renderContinuationPortfolio(){
   continuationPortfolioExpandedKey = expanded ? continuationPortfolioExpandedKey : null;
   continuationUpdateActionTarget();
   continuationRenderHistoryScope();
-  const picker = $('continuationTradeHistoryPicker');
-  picker.hidden = !expanded;
-  picker.style.display = expanded ? 'flex' : 'none';
-  $('continuationTradeHistoryMode').value = continuationTradeHistoryMode;
-  $('continuationTradeHistoryNote').textContent = expanded && continuationTradeHistoryMode === 'backtest'
-    ? `READ ONLY · ${expanded.symbol} · ${expanded.interval} · intermediate Backtest history; not LTP fills or ledger changes.`
-    : (expanded ? 'Actual simulated LTP fills only; this is the persistent ledger used by Continuation.' : '');
   if (expanded && expanded.data) {
     continuationPortfolioAggregate = false;
     const data = expanded.data, cfg = expanded.cfg;
@@ -5308,10 +5339,15 @@ function renderContinuationPortfolio(){
     continuationPendingSignals = data.in_process?.status === 'ok' ? (data.in_process.signals || []).filter(q => q.kind === 'pending') : [];
     lastMonitorData = data; lastMonitorCfg = cfg;
     renderBacktest(data);
-    if (continuationTradeHistoryMode === 'backtest') {
-      renderTrades(continuationExpandedHistoryTrades(data), cfg.strategy_mode || 'simple');
-      renderWTAnalytics(continuationExpandedHistoryTrades(data).filter(t => t.reason !== 'open (estimate)'));
-    }
+    const expandedTrades = continuationExpandedHistoryTrades(data);
+    renderTrades(expandedTrades, cfg.strategy_mode || 'simple');
+    renderWTAnalytics(expandedTrades.filter(t => t.reason !== 'open (estimate)'));
+    const expandedExplanation = $('continuationTradesExplanation');
+    if (expandedExplanation) expandedExplanation.textContent = continuationTradesExplanationText(
+      expandedTrades, `${data.symbol || expanded.symbol} · ${expanded.interval}`, data.sizing_notes);
+    // Label the source on the header too — read-only backtest is not a fill.
+    document.querySelector('#continuationTradesDisclosure > summary').textContent =
+      `Trades · ${expanded.symbol} · ${expanded.interval} · ${continuationTradeHistoryMode === 'backtest' ? 'BACKTEST HISTORY · read only' : 'LTP LEDGER · real simulated fills'} · show / hide`;
     updateInProcess(data, cfg);
     // The expanded view used to fill In Process and Trades and then return,
     // leaving All signals permanently empty below the "full history" header.
@@ -5323,17 +5359,20 @@ function renderContinuationPortfolio(){
     $('eventsWrap').prepend(continuationPortfolioReturnButton());
     $('continuationTradesDisclosure').open = true;
     $('continuationSignalsDisclosure').open = true;
-    document.querySelector('#continuationTradesDisclosure > summary').textContent = `Trades · ${expanded.symbol} · ${expanded.interval} · ${continuationTradeHistoryMode === 'backtest' ? 'RECALCULATED BACKTEST · read only' : 'PERSISTENT LEDGER'}`;
     document.querySelector('#continuationSignalsDisclosure > summary').textContent = `All signals · ${expanded.symbol} · ${expanded.interval} · full history (${expandedEvents.length})`;
     return;
   }
   continuationPortfolioAggregate = true;
   const fullScope = continuationHistoryScope === 'full';
   const scopeLabel = fullScope ? 'all symbols · full history' : 'latest per symbol';
-  document.querySelector('#continuationTradesDisclosure > summary').textContent = `Trades · ${scopeLabel} · show / hide`;
+  document.querySelector('#continuationTradesDisclosure > summary').textContent =
+    `Trades · ${scopeLabel} · ${continuationTradeHistoryMode === 'backtest' ? 'BACKTEST HISTORY · read only' : 'LTP LEDGER'} · show / hide`;
   document.querySelector('#continuationSignalsDisclosure > summary').textContent = `All signals · ${scopeLabel} · show / hide`;
   const successful = entries.filter(entry => entry.data);
-  const allTrades = successful.flatMap(continuationPortfolioDecorateTrades);
+  // The persistent ledger and the recalculated backtest are different data:
+  // data.trades holds real LTP fills only, data.backtest_trades the complete
+  // simulated sequence. The bar's "Trades from" control picks which one shows.
+  const allTrades = successful.flatMap(entry => continuationPortfolioDecorateTrades(entry, continuationTradeHistoryMode));
   const allEvents = successful.flatMap(continuationPortfolioDecorateEvents);
   // Scope decides between the compact one-row-per-symbol view and the complete
   // history the expanded breakdown shows for one symbol.
@@ -5349,6 +5388,10 @@ function renderContinuationPortfolio(){
   if (successful.length) { lastMonitorData = successful[0].data; lastMonitorCfg = successful[0].cfg; }
   renderContinuationPortfolioCards(successful, allTrades);
   renderTrades(latestTrades, 'simple'); renderEvents(latestEvents);
+  const aggregateExplanation = $('continuationTradesExplanation');
+  if (aggregateExplanation) aggregateExplanation.textContent = continuationTradesExplanationText(
+    latestTrades, `${successful.length} symbol(s)`,
+    successful.flatMap(entry => (entry.data && entry.data.sizing_notes) || []));
   renderContinuationPortfolioInProcess(entries);
   renderWTAnalytics(allTrades.filter(t => t.reason !== 'open (estimate)'));
   $('latestSig').style.display = 'none';

@@ -92,3 +92,56 @@ class HistoryViewTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class TradesSizingExplanationTests(unittest.TestCase):
+    """A long signal list with an empty trade list used to look like a UI bug.
+
+    With Fixed quantity larger than the account can afford, every entry was
+    refused by ``_qty_for`` and the simulation returned no trades and no
+    explanation. ``sizing_notes`` now says why.
+    """
+
+    @staticmethod
+    def _frame(price=25802.0):
+        from datetime import datetime, timedelta, timezone
+        from math import sin
+        from indicators.common import candles_to_df
+        start = datetime(2025, 1, 1, tzinfo=timezone(timedelta(hours=5, minutes=30)))
+        rows = []
+        for i in range(2000):
+            p = price + 400 * sin(i / 9)
+            rows.append({'t': (start + timedelta(hours=i)).isoformat(),
+                         'o': p, 'h': p + 5, 'l': p - 5, 'c': p + 1, 'v': 1000})
+        return candles_to_df(rows)
+
+    def _run(self, **overrides):
+        import research_backtest
+        args = dict(symbol='NSEI', interval='1h', period='6mo', df_override=self._frame(),
+                    indicators={'wt': True}, params={}, capital=1000000, position_pct=100,
+                    position_amount=5000, commission_pct=0, slippage_pct=0, buffer_pts=0,
+                    wait_bars=20, profit_target_pct=1, stop_loss_pct=0,
+                    exit_on_opposite=True, side_mode='both', include_in_process=True)
+        args.update(overrides)
+        return research_backtest.run(**args)
+
+    def test_unaffordable_quantity_reports_why_instead_of_silently_trading_nothing(self):
+        result = self._run(fixed_qty=1150, sizing_mode='qty')
+        self.assertTrue(result['ok'])
+        self.assertGreater(len(result['events']), 0)
+        self.assertEqual(result['trades'], [])
+        notes = result['sizing_notes']
+        self.assertTrue(notes, 'an empty trade list must explain itself')
+        self.assertIn('Fixed quantity 1150', notes[0])
+        self.assertIn('Initial capital', notes[0])
+
+    def test_affordable_quantity_trades_and_reports_nothing(self):
+        result = self._run(fixed_qty=30, sizing_mode='qty')
+        self.assertGreater(len(result['trades']), 0)
+        self.assertEqual(result['sizing_notes'], [])
+
+    def test_ui_displays_the_engine_note(self):
+        html = continuation_html()
+        self.assertIn('function continuationTradesExplanationText(trades, ctx, notes)', html)
+        self.assertIn('if (!count && why) return `No trades${where}. ${why}`;', html)
+        self.assertIn('data.sizing_notes', html)

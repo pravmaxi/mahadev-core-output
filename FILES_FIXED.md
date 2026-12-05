@@ -12,10 +12,10 @@ Base: `main` @ `b675a5d`. Everything below is pushed on `arena/602676f5-mahadev-
 
 | File | Fix |
 | --- | --- |
-| `Arena/templates/research_backtest.html` | The whole Continuation UI. Per-symbol **⚙ Settings** opens the existing left panel and applies to that one symbol; symbol manager is never auto-collapsed by a scan; Apply stays usable mid-scan and names its target; live scan progress + last-scan finish time and duration; **History view → Show** bar (compact vs full history) placed between In Process and Trades, outside every collapsible box; expanded per-symbol view now really renders its full signal list. |
+| `Arena/templates/research_backtest.html` | The whole Continuation UI. Permanent **History view** bar: `Show` (compact/full) + `Trades from` (Backtest history / LTP ledger, backtest by default) + an explanation line for an empty Trades block. Per-symbol **⚙ Settings** opens the existing left panel and applies to that one symbol; symbol manager is never auto-collapsed by a scan; Apply stays usable mid-scan and names its target; live scan progress + last-scan finish time and duration; **History view → Show** bar (compact vs full history) placed between In Process and Trades, outside every collapsible box; expanded per-symbol view now really renders its full signal list. |
 | `Arena/research_routes.py` | Batched candle prefetch (`_continuation_prefetch_candles`, `_CANDLE_CACHE`) and batched quote prefetch (`_continuation_prefetch_quotes`), `raw_quote` plumbed through `_api_backtest_run_impl`, per-symbol scan progress reporting. |
 | `Arena/research_data.py` | New `get_live_quotes(symbols, ...)` — one multi-symbol 1m request with the same per-symbol contract as `get_live_quote`. |
-| `Arena/research_backtest.py` | `candles_out` built from column arrays instead of `df[col].iloc[i]` per bar. |
+| `Arena/research_backtest.py` | `candles_out` built from column arrays instead of `df[col].iloc[i]` per bar; `sizing_notes` explains every refused/reduced entry (an unaffordable Fixed quantity used to make the whole trade list silently empty). |
 | `Arena/research_continuation.py` | Per-symbol `overrides` stored on the row, blank/diff = shared, explicit apply only, restored after reset. |
 | `Arena/indicators/common.py` | `heikin_ashi` rewritten as an exact numpy float recurrence (bit-identical output, ~600x faster). |
 | `Arena/live_engine.py` | Restamped `HEALTH_REVIEWED['common:heikin_ashi']`. |
@@ -51,8 +51,8 @@ and later `templates/research_backtest_FULL.html`, `research_backtest_FULL.py`, 
 
 `Mahadev_Continuation_COMPLETE.command` — 41 payload entries, rebuilt after every change, all entries
 extract-verified byte-identical to `Arena/`, `bash -n` clean. Latest sha256:
-`f8b1c504a14486f96409f5886b8016bd6c96217096904449c01554860f8d2ef3`.
+`436d0779bd94b5903fb11f9d594e6bad4805dfe19e385e944d28feabee29fc8f`.
 
 ## Test status
 
-258 tests, `python -m unittest discover -s . -p 'test_*.py'` from `Arena/` → OK.
+264 tests, `python -m unittest discover -s . -p 'test_*.py'` from `Arena/` → OK.

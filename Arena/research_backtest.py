@@ -50,6 +50,35 @@ def _qty_for(C, fill, cash):
         return q if q >= 1 else 0
 
 
+def _sizing_note(C, fill, cash, qty):
+    """Explain a rejected or reduced quantity instead of silently dropping the trade.
+
+    A Fixed-quantity size larger than the account can afford used to return 0 and
+    the signal was skipped with no trace, which looked exactly like "Trades is
+    broken": All signals showed hundreds of signals and the trade list was empty.
+    """
+    if fill <= 0:
+        return "Entry price is invalid, so no quantity could be sized."
+    needed = float(int(C.get("fixed_qty", 1) or 1)) * fill if C.get("sizing_mode") == "qty" else \
+             float(C.get("position_amount", 0) or 0)
+    if qty > 0:
+        if C.get("sizing_mode") == "qty" and int(C.get("fixed_qty", 1)) * fill > cash:
+            return ("Quantity reduced to %d: %d x price %.2f exceeds available capital %.2f."
+                    % (qty, int(C.get("fixed_qty", 1)), fill, cash))
+        return ""
+    if cash <= 0:
+        return "Available capital is zero, so no position could be opened."
+    if C.get("sizing_mode") == "qty":
+        return ("Every entry was skipped: Fixed quantity %d x price %.2f = %.0f needs more than the "
+                "available capital %.0f. Lower Quantity, raise Initial capital, or choose %% of capital."
+                % (int(C.get("fixed_qty", 1)), fill, needed, cash))
+    if C.get("sizing_mode") == "fixed":
+        return ("Every entry was skipped: the fixed amount %.0f does not cover one unit at price %.2f. "
+                "Raise the fixed amount or the Initial capital." % (needed, fill))
+    return ("Every entry was skipped: %.0f%% of capital %.0f does not cover one unit at price %.2f."
+            % (float(C.get("position_pct", 100) or 0), cash, fill))
+
+
 def _target_px(C, entry_price, qty_abs, side_sign):
     if qty_abs <= 0: return None
     mode = C.get("profit_target_mode", "pct")
@@ -522,6 +551,8 @@ def _simulate_simple(df, events_by_bar, n, C, res_series=None, sup_series=None):
     units = 0.0; side = 0; entry = None
     equity = [cash]; trades = []
     pending = 0.0
+    # Why signals produced no trade, so an empty Trades block can explain itself.
+    sizing_notes = []
 
     # ---- ST re-entry tracking ----
     st_reentry = C.get("st_reentry_mode", "standard")
@@ -642,7 +673,10 @@ def _simulate_simple(df, events_by_bar, n, C, res_series=None, sup_series=None):
                 ev_px   = ev["trigger_level"] + ev_sign * ev["buffer"]
                 fill = ev_px * (1 + ev_sign * C["slippage_pct"] / 100)
                 qty = _qty_for(C, fill, cash)
-                if qty <= 0: continue
+                if qty <= 0:
+                    note = _sizing_note(C, fill, cash, 0)
+                    if note and note not in sizing_notes: sizing_notes.append(note)
+                    continue
                 notional = qty * fill
                 comm = notional * C["commission_pct"] / 100
                 if ev_sign > 0:
@@ -702,7 +736,7 @@ def _simulate_simple(df, events_by_bar, n, C, res_series=None, sup_series=None):
                                 extra=_simple_trade_extra(entry, _q, pending)))
         equity[-1] = cash
 
-    return trades, equity, continuation_state
+    return trades, equity, continuation_state, {"sizing_notes": sizing_notes}
 
 
 def _simulate_same_side(df, events_by_bar, n, C):
@@ -1389,12 +1423,13 @@ def run(symbol, interval="1h", period="6mo", df_override=None,
                            for e in events]}
 
     continuation_state = None
+    sim_meta = {}
     if strategy_mode == "same_side":
         trades, equity = _simulate_same_side(df, tradable_by_bar, n, C)
     elif strategy_mode == "alternate":
         trades, equity = _simulate_alternate(df, tradable_by_bar, n, C)
     else:
-        trades, equity, continuation_state = _simulate_simple(
+        trades, equity, continuation_state, sim_meta = _simulate_simple(
             df, tradable_by_bar, n, C, res_series=res_series, sup_series=sup_series)
 
     final_eq = equity[-1]
@@ -1473,6 +1508,8 @@ def run(symbol, interval="1h", period="6mo", df_override=None,
         "bars": n, "from": str(df.index[0]), "to": str(df.index[-1]),
         "candles": candles_out, "events": events_out,
         "trades": trades, "equity": [round(e, 2) for e in equity],
+        # Why a signal list can be long while the trade list is empty.
+        "sizing_notes": list(sim_meta.get("sizing_notes") or []),
         "filter_stats": filter_stats,
         "metrics": {
             "capital": capital, "final_equity": round(final_eq, 2),

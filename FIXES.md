@@ -5,11 +5,43 @@ proof that it works. Newest entry first. This file is updated in the same commit
 it is never out of date.
 
 Build: installer `Mahadev_Continuation_COMPLETE.command`, 41 payload entries.
-Current SHA-256: `f8b1c504a14486f96409f5886b8016bd6c96217096904449c01554860f8d2ef3`
-Tests: 258 passing (`python -m unittest discover -s . -p 'test_*.py'`).
+Current SHA-256: `436d0779bd94b5903fb11f9d594e6bad4805dfe19e385e944d28feabee29fc8f`
+Tests: 264 passing (`python -m unittest discover -s . -p 'test_*.py'`).
 Last shipped commits: `a0403c9` (missing FULL copies + `test_full_aliases.py`).
 
 ---
+
+## 1c — "Trades block is not at all working for both settings"
+
+Reported with two screenshots: compact and full history both showed `No trades.`, while All signals listed
+253 detected signals. Both observations were correct and they had two different causes.
+
+**A. The Trades block was showing the wrong list.** The payload carries two different arrays:
+`data.trades` = the persistent Continuation **ledger** (only real LTP fills, 0 until a first fill) and
+`data.backtest_trades` = the complete recalculated **backtest** (every simulated trade). The aggregate Trades
+block always read `data.trades`, and the only control that switched to `backtest_trades`
+(`#continuationTradeHistoryPicker`) was `hidden` until a symbol was expanded. So the visible Trades block
+could only ever show an empty ledger while the real history sat unread in the payload.
+
+Fixed by making the source a permanent, visible control in the same bar as the scope:
+`Trades from → Backtest history · every simulated trade` (**default**) or `LTP ledger · only real simulated fills`.
+`continuationPortfolioDecorateTrades(entry, source)` now honours it, the expanded view always renders the
+selected list, the choice is persisted in `localStorage` (`continuation_trade_source`), and the block header
+states which list is on screen (`BACKTEST HISTORY · read only`).
+
+**B. A size the account cannot afford refused every entry silently.** With Fixed quantity 1150 at
+NSEI ≈ ₹25,800 and Initial capital ₹10,00,000, `_qty_for` returned 0 at every signal
+(1150 × 25,802 = ₹2.97 crore) and `_simulate_simple` did `continue`, so 70–253 signals produced **zero** trades and
+no message. Reproduced exactly: 70 events, 0 trades, 0 explanation.
+
+`research_backtest.py` now collects `sizing_notes`: why each entry was refused or reduced, naming the quantity,
+price, required amount and available capital, plus what to change. The Trades explanation line prints it
+(`No trades · NSEI · 1h. Every entry was skipped: Fixed quantity 1150 x price 25481.67 = 29303918 needs more than
+the available capital 1000000. Lower Quantity, raise Initial capital, or choose % of capital.`).
+
+Files: `Arena/templates/research_backtest.html`, `Arena/research_backtest.py` (+ all FULL copies),
+`Arena/test_continuation_ltp.py` (assertions updated to the new control), `Arena/test_continuation_history_view.py`
+(+3 sizing tests). Tests: 264 passing.
 
 ## 1b — The setting existed but sat inside the collapsed Trades box
 
@@ -66,7 +98,7 @@ gives the scan enough bars to produce a long signal list.
 
 Files: `Arena/templates/research_backtest.html` (+ byte-identical `FULL_research_backtest.html`,
 `research_backtest_FULL.html`), new `Arena/test_continuation_history_view.py` (+ its two FULL copies).
-Tests: 258 passing, including 8 new ones that fail if the expanded branch stops calling `renderEvents`, if the
+Tests: 264 passing, including 8 new ones that fail if the expanded branch stops calling `renderEvents`, if the
 `Show` control disappears or gains a `hidden` attribute, if full scope stops keeping every row, or if a second
 `id="eventsWrap"` ever reappears (a duplicate id would make `renderEvents` write into a dead node).
 
