@@ -5,7 +5,7 @@ proof that it works. Newest entry first. This file is updated in the same commit
 it is never out of date.
 
 Build: installer `Mahadev_Continuation_COMPLETE.command`, 41 payload entries.
-Current SHA-256: `9d53c5b649e4c89b553930103a3a1583c71c8488574f486f2fb362dcab3d9518`
+Current SHA-256: `f2f3058442212ff047916f7ba88f8ca74676a9a1ce7ef1e0d4ba3bbb5c458e73`
 Tests: 254 passing (`python -m unittest discover -s . -p 'test_*.py'`).
 Last shipped commits: `a0403c9` (missing FULL copies + `test_full_aliases.py`).
 
@@ -43,7 +43,8 @@ hidden behind an expansion), with two options:
 The choice is persisted in `localStorage` (`continuation_history_scope`) and re-applied on reload; the block
 headers now read `Trades · all symbols · full history` or `Trades · latest per symbol` so the state is always
 visible. The `Show` control's helper text also says where the ledger-vs-backtest picker lives, so that setting
-is no longer hidden either.
+is no longer hidden either, and changing the scope returns to the all-symbols list so the effect is immediate
+even if a symbol was expanded.
 
 Evidence of reach: the table already handled full mode — the expanded view and the backtest tab both render
 complete lists through the same `renderTrades` / `renderEvents` paths, and the 5y period option on `1d` frames

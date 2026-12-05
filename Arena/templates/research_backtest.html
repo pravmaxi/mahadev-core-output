@@ -4486,7 +4486,7 @@ function continuationHistoryScopeNoteText(){
   const source = ' Trade source (persistent ledger vs recalculated backtest) is chosen inside a symbol: click a symbol row and the Trade history picker appears above its Trades table.';
   return (continuationHistoryScope === 'full'
     ? 'Full: every trade and signal for every active symbol; click a row to shrink or expand one symbol.'
-    : 'Compact: one row per symbol (its newest trade and newest signal). Switch to Full to see everything.') + source;
+    : 'Compact: one row per symbol (its newest trade and newest signal). Switch to Full to see everything.') + ' Changing the scope returns to the all-symbols list.' + source;
 }
 function continuationRenderHistoryScope(){
   const select = $('continuationHistoryScope');
@@ -4497,6 +4497,9 @@ function continuationRenderHistoryScope(){
 if (CONTINUATION && $('continuationHistoryScope')) $('continuationHistoryScope').addEventListener('change', () => {
   continuationHistoryScope = $('continuationHistoryScope').value === 'full' ? 'full' : 'latest';
   try { localStorage.setItem(CONTINUATION_HISTORY_SCOPE_KEY, continuationHistoryScope); } catch(e) {}
+  // The scope governs the all-symbols lists, so returning there makes the
+  // change visible immediately instead of leaving one symbol expanded.
+  continuationPortfolioExpandedKey = null;
   continuationRenderHistoryScope();
   renderContinuationPortfolio();
 });
