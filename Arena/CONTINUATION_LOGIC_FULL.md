@@ -459,10 +459,16 @@ one context does not rewrite another context; Stop invalidates the complete acti
 Aggregate In Process rows include every active monitor. Expanded and aggregate views share
 one potential-order/status calculation: an existing same-side Simple position suppresses a
 second potential entry (`—` plus waiting-for-exit status), while opposite-side/flip and
-already-triggered rules retain the original behavior. Trades and All Signals reduce to the
-latest open-or-closed trade and latest signal per symbol, with Symbol/TF columns. Expanding a
-row renders the existing full history for that context only. This is a view reduction, not a
-deletion of durable history.
+already-triggered rules retain the original behavior. Trades and All Signals have two view
+scopes, chosen by the always-visible **Show** selector above the Trades block and persisted as
+`continuation_history_scope`. **Latest trade + signal per symbol (compact)** reduces each table
+to the latest open-or-closed trade and latest signal per symbol. **Every trade + signal for
+every symbol (full)** keeps every row from every active context, sorted newest first, instead of
+calling `continuationLatestBySymbol`. Both scopes use the same Symbol/TF columns and the same
+row-click handler. Expanding a row renders the existing full history for that context only,
+including its complete signal list — the expanded branch calls `renderEvents` with that
+context's decorated events, so the block is never empty. Both are view scopes, not deletions of
+durable history.
 
 JSON Paper state version 3 stores `positions[symbol]` and a same-tick quote map. It migrates a
 legacy single `position`, retains order/closed/audit history and all deduplication IDs, and

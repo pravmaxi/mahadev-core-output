@@ -4,9 +4,56 @@ Every change in this repository is recorded here with the exact files, the chang
 proof that it works. Newest entry first. This file is updated in the same commit as the fix, so
 it is never out of date.
 
-Build: installer `Mahadev_Continuation_COMPLETE.command`, 39 payload entries.
-Current SHA-256: `8828e7499583818fe3762b6424324007f8014a1f72a93ddc7a8e83b1d15c0fa5`
-Tests: 212 passing (`python -m unittest discover -s . -p 'test_*.py'`).
+Build: installer `Mahadev_Continuation_COMPLETE.command`, 41 payload entries.
+Current SHA-256: `9d53c5b649e4c89b553930103a3a1583c71c8488574f486f2fb362dcab3d9518`
+Tests: 254 passing (`python -m unittest discover -s . -p 'test_*.py'`).
+Last shipped commits: `a0403c9` (missing FULL copies + `test_full_aliases.py`).
+
+---
+
+## 1 — "Where is the setting that shows the whole history?"
+
+Reported: the Trades and All signals blocks had shrunk to a single row per symbol and there was no
+checkbox or setting anywhere that brought the earlier full list back.
+
+Correct on both counts, and there were two separate defects behind it.
+
+**A. The per-symbol view never drew its signals.** `renderContinuationPortfolio()` has two branches.
+The aggregate branch calls `renderTrades(...)` and `renderEvents(...)`. The expanded branch called
+`renderBacktest`, optionally `renderTrades`, then `updateInProcess`, then prepended the return button and
+**returned without ever calling `renderEvents`**. So clicking a symbol — the only route to the full list —
+opened a one-symbol view whose "All signals · full history" table was permanently empty. Fixed by calling
+`renderEvents(continuationPortfolioDecorateEvents({...expanded, data, cfg}))` before the return, opening the
+signals disclosure, and putting the real row count in the header.
+
+**B. The full aggregate list had no control.** The aggregate branch deliberately collapses both tables with
+`continuationLatestBySymbol(...)`. The only history control in the page was
+`#continuationTradeHistoryPicker` (`ledger` vs `backtest`), and it is `hidden` until a symbol is expanded and
+only ever switches the Trades table — it never affected All signals. So a full list was unreachable without
+guessing.
+
+Added **`Show` → `#continuationHistoryScope`**, directly above the Trades block, always visible (never
+hidden behind an expansion), with two options:
+
+| Option | Effect |
+| --- | --- |
+| `Latest trade + signal per symbol (compact)` | previous behaviour, one row per symbol |
+| `Every trade + signal for every symbol (full)` | every trade and every detected signal for every active symbol |
+
+The choice is persisted in `localStorage` (`continuation_history_scope`) and re-applied on reload; the block
+headers now read `Trades · all symbols · full history` or `Trades · latest per symbol` so the state is always
+visible. The `Show` control's helper text also says where the ledger-vs-backtest picker lives, so that setting
+is no longer hidden either.
+
+Evidence of reach: the table already handled full mode — the expanded view and the backtest tab both render
+complete lists through the same `renderTrades` / `renderEvents` paths, and the 5y period option on `1d` frames
+gives the scan enough bars to produce a long signal list.
+
+Files: `Arena/templates/research_backtest.html` (+ byte-identical `FULL_research_backtest.html`,
+`research_backtest_FULL.html`), new `Arena/test_continuation_history_view.py` (+ its two FULL copies).
+Tests: 254 passing, including 6 new ones that fail if the expanded branch stops calling `renderEvents`, if the
+`Show` control disappears or gains a `hidden` attribute, if full scope stops keeping every row, or if a second
+`id="eventsWrap"` ever reappears (a duplicate id would make `renderEvents` write into a dead node).
 
 ---
 

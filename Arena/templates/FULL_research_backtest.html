@@ -581,6 +581,14 @@
     <details id="continuationTradesDisclosure" style="margin-top:12px;background:var(--panel);border:1px solid var(--border);border-radius:8px;padding:10px">
       <summary style="cursor:pointer;font-weight:600">Trades · show / hide</summary>
       <details class="infoHelp" style="margin-top:8px"><summary class="infoIcon" aria-label="About Trades, open P&L and analytics">i</summary><div class="infoHelpBody">Open P&amp;L uses the last accepted fresh LTP after a poll, otherwise the strategy candle close; with Heikin Ashi that fallback can be synthetic. Equity chart still shows the recalculated backtest, not the persistent ledger. Completed-trade WT analysis excludes open positions. Valid LTP crossings update the persistent Trades view immediately.</div></details>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px">
+        <label class="lbl" for="continuationHistoryScope">Show</label>
+        <select id="continuationHistoryScope" class="inp">
+          <option value="latest">Latest trade + signal per symbol (compact)</option>
+          <option value="full">Every trade + signal for every symbol (full)</option>
+        </select>
+        <span id="continuationHistoryScopeNote" class="mut" style="font-size:11px"></span>
+      </div>
       <div id="continuationTradeHistoryPicker" hidden style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px;padding:7px;border:1px solid var(--border);border-radius:6px">
         <label class="lbl" for="continuationTradeHistoryMode">History source</label>
         <select id="continuationTradeHistoryMode" class="inp">
@@ -4464,6 +4472,34 @@ let continuationPortfolioResults = {};
 let continuationPortfolioExpandedKey = null;
 let continuationActionTargetKey = null;
 let continuationTradeHistoryMode = 'ledger';
+// The Trades / All signals blocks have two scopes: the compact default that
+// shows one row per symbol, and the full history the breakdown view shows for
+// an expanded symbol. Exposed as a control so the behaviour is a visible choice
+// instead of an internal detail, and remembered across reloads.
+const CONTINUATION_HISTORY_SCOPE_KEY = 'continuation_history_scope';
+let continuationHistoryScope = 'latest';
+try {
+  const savedScope = localStorage.getItem(CONTINUATION_HISTORY_SCOPE_KEY);
+  if (savedScope === 'full' || savedScope === 'latest') continuationHistoryScope = savedScope;
+} catch(e) {}
+function continuationHistoryScopeNoteText(){
+  const source = ' Trade source (persistent ledger vs recalculated backtest) is chosen inside a symbol: click a symbol row and the Trade history picker appears above its Trades table.';
+  return (continuationHistoryScope === 'full'
+    ? 'Full: every trade and signal for every active symbol; click a row to shrink or expand one symbol.'
+    : 'Compact: one row per symbol (its newest trade and newest signal). Switch to Full to see everything.') + source;
+}
+function continuationRenderHistoryScope(){
+  const select = $('continuationHistoryScope');
+  const note = $('continuationHistoryScopeNote');
+  if (select) select.value = continuationHistoryScope;
+  if (note) note.textContent = continuationHistoryScopeNoteText();
+}
+if (CONTINUATION && $('continuationHistoryScope')) $('continuationHistoryScope').addEventListener('change', () => {
+  continuationHistoryScope = $('continuationHistoryScope').value === 'full' ? 'full' : 'latest';
+  try { localStorage.setItem(CONTINUATION_HISTORY_SCOPE_KEY, continuationHistoryScope); } catch(e) {}
+  continuationRenderHistoryScope();
+  renderContinuationPortfolio();
+});
 let continuationPortfolioAggregate = true;
 let continuationPortfolioBusy = false;
 let continuationScanButtonTimer = null;
@@ -5238,6 +5274,7 @@ function renderContinuationPortfolio(){
   // A removed symbol must never keep claiming an aggregate header.
   continuationPortfolioExpandedKey = expanded ? continuationPortfolioExpandedKey : null;
   continuationUpdateActionTarget();
+  continuationRenderHistoryScope();
   const picker = $('continuationTradeHistoryPicker');
   picker.hidden = !expanded;
   picker.style.display = expanded ? 'flex' : 'none';
@@ -5258,22 +5295,38 @@ function renderContinuationPortfolio(){
       renderWTAnalytics(continuationExpandedHistoryTrades(data).filter(t => t.reason !== 'open (estimate)'));
     }
     updateInProcess(data, cfg);
+    // The expanded view used to fill In Process and Trades and then return,
+    // leaving All signals permanently empty below the "full history" header.
+    // Render this symbol's complete signal history, decorated the same way as
+    // the aggregate rows so symbol/TF columns and the row-click handler work.
+    const expandedEvents = continuationPortfolioDecorateEvents({...expanded, data, cfg});
+    renderEvents(expandedEvents);
     $('tradesWrap').prepend(continuationPortfolioReturnButton());
     $('eventsWrap').prepend(continuationPortfolioReturnButton());
     $('continuationTradesDisclosure').open = true;
+    $('continuationSignalsDisclosure').open = true;
     document.querySelector('#continuationTradesDisclosure > summary').textContent = `Trades · ${expanded.symbol} · ${expanded.interval} · ${continuationTradeHistoryMode === 'backtest' ? 'RECALCULATED BACKTEST · read only' : 'PERSISTENT LEDGER'}`;
-    document.querySelector('#continuationSignalsDisclosure > summary').textContent = `All signals · ${expanded.symbol} · ${expanded.interval} · full history`;
+    document.querySelector('#continuationSignalsDisclosure > summary').textContent = `All signals · ${expanded.symbol} · ${expanded.interval} · full history (${expandedEvents.length})`;
     return;
   }
   continuationPortfolioAggregate = true;
-  document.querySelector('#continuationTradesDisclosure > summary').textContent = 'Trades · latest per symbol · show / hide';
-  document.querySelector('#continuationSignalsDisclosure > summary').textContent = 'All signals · latest per symbol · show / hide';
+  const fullScope = continuationHistoryScope === 'full';
+  const scopeLabel = fullScope ? 'all symbols · full history' : 'latest per symbol';
+  document.querySelector('#continuationTradesDisclosure > summary').textContent = `Trades · ${scopeLabel} · show / hide`;
+  document.querySelector('#continuationSignalsDisclosure > summary').textContent = `All signals · ${scopeLabel} · show / hide`;
   const successful = entries.filter(entry => entry.data);
   const allTrades = successful.flatMap(continuationPortfolioDecorateTrades);
   const allEvents = successful.flatMap(continuationPortfolioDecorateEvents);
-  const latestTrades = continuationLatestBySymbol(allTrades, continuationTradeNewestFirst);
-  const latestEvents = continuationLatestBySymbol(allEvents, (a,b) => newestInstantFirst(
-    tradeTimeMs(a.trigger_t || a.valid_t), tradeTimeMs(b.trigger_t || b.valid_t)));
+  // Scope decides between the compact one-row-per-symbol view and the complete
+  // history the expanded breakdown shows for one symbol.
+  const latestTrades = fullScope
+    ? allTrades.slice().sort(continuationTradeNewestFirst)
+    : continuationLatestBySymbol(allTrades, continuationTradeNewestFirst);
+  const latestEvents = fullScope
+    ? allEvents.slice().sort((a,b) => newestInstantFirst(
+        tradeTimeMs(a.trigger_t || a.valid_t), tradeTimeMs(b.trigger_t || b.valid_t)))
+    : continuationLatestBySymbol(allEvents, (a,b) => newestInstantFirst(
+        tradeTimeMs(a.trigger_t || a.valid_t), tradeTimeMs(b.trigger_t || b.valid_t)));
   continuationRenderedConfig = continuationApplied; continuationQuote = null; continuationPendingSignals = [];
   if (successful.length) { lastMonitorData = successful[0].data; lastMonitorCfg = successful[0].cfg; }
   renderContinuationPortfolioCards(successful, allTrades);
