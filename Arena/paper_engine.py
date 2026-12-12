@@ -3257,7 +3257,7 @@ HEALTH_REVIEWED = {  # stamped by: python paper_live_engine.py --logic-stamp
     'backtest:detect_wt_events': '05340f2729',
     'common:apply_fno_filter': 'd2852eb453',
     'common:candles_to_df': 'dda05dc568',
-    'common:heikin_ashi': '6041605cf2',
+    'common:heikin_ashi': '79a45fcb00',
     'data:cancelled': '4a6055fbd2',
     'data:download': '150a257f6e',
     'data:download_batch': 'a052c0544d',
