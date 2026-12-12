@@ -90,6 +90,23 @@ git add -A Arena
 git commit -m "Continuation: full history view, batched scans, sizing explanation"
 ```
 
+### ⚠️ Read this before using Option 2
+
+`main` is at `16c2599` and already contains its own newer Continuation work. The nine files below were
+verified **against that exact commit** on 2026-12-12:
+
+| Check | Result |
+| --- | --- |
+| `research_backtest.run()` — trades, metrics, candles, event counts, 4 sizing modes | **identical to `main`** (byte-for-byte JSON) |
+| `heikin_ashi()` — 3,000 bars, 4 OHLC columns | **identical hash** to `main` |
+| `main`'s own test suite with these 9 files in place | **passes** (24 tests) |
+
+The only `main` code these files replace is exactly the code they supersede (the hidden
+`#continuationTradeHistoryPicker`, the ledger-only `continuationPortfolioDecorateTrades`, the per-bar
+`candles_out` loop, the old iterative `heikin_ashi`, the `preserve = True` local, and missing trailing
+newlines). No `main` feature is dropped — `continuationSymbolRows`, ⚙ Own settings, `continuationScanProgress`
+and `continuationLatestBySymbol` all remain.
+
 ### Option 2 — copy just the files that matter, from the fix branch
 
 Switching to another branch is not needed; `git show` reads any commit. These are all the functional files
