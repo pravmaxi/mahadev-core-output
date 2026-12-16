@@ -8,7 +8,7 @@ import sys
 
 API_KEY = "ud3fa01mv5n39ra2"
 API_SECRET = "0pwk1hfa1ljb0mslm3apazf7mdupwp3r"
-PORT = 5000
+PORT = 5050
 
 class CallbackHandler(BaseHTTPRequestHandler):
     def do_GET(self):
