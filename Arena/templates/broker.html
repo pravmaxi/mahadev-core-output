@@ -1,0 +1,728 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Broker — Zerodha connection test</title>
+<style>
+  :root{
+    --bg:#0d1117; --panel:#161b22; --panel2:#1c2330; --border:#2a313c;
+    --fg:#e6edf3; --muted:#8b949e; --accent:#58a6ff;
+    --good:#3fb950; --bad:#f85149; --warn:#d29922;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--fg);
+       font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+  header{display:flex;align-items:center;gap:10px;padding:10px 16px;
+         background:var(--panel);border-bottom:1px solid var(--border);flex-wrap:wrap}
+  header b{font-size:15px}
+  span.spacer{flex:1}
+  .pill{font-size:12px;color:var(--muted);border:1px solid var(--border);
+        border-radius:999px;padding:3px 10px;background:var(--panel2)}
+  #brokerPill[data-state="ok"]{color:var(--good);border-color:var(--good)}
+  #brokerPill[data-state="bad"]{color:var(--bad);border-color:var(--bad)}
+  #brokerPill[data-state="warn"]{color:var(--warn);border-color:var(--warn)}
+  main{padding:16px;display:grid;grid-template-columns:minmax(320px,420px) 1fr;gap:16px;align-items:start}
+  @media(max-width:1000px){main{grid-template-columns:1fr}}
+  section{background:var(--panel);border:1px solid var(--border);border-radius:8px;margin-bottom:14px}
+  section > h2{margin:0;padding:11px 14px;font-size:13px;letter-spacing:.04em;
+               text-transform:uppercase;color:var(--muted);border-bottom:1px solid var(--border)}
+  .body{padding:14px}
+  label.row{display:flex;align-items:center;justify-content:space-between;
+            gap:10px;padding:5px 0;font-size:13px}
+  label.row > span{color:var(--muted);flex:0 0 auto}
+  input,select{background:var(--panel2);color:var(--fg);border:1px solid var(--border);
+               border-radius:6px;padding:6px 8px;font:inherit;font-size:13px;min-width:0}
+  input[type=number]{width:96px;text-align:right}
+  input[type=text],input[type=password]{width:100%}
+  .grow{flex:1}
+  button{background:var(--panel2);color:var(--fg);border:1px solid var(--border);
+         border-radius:6px;padding:7px 12px;font:inherit;font-size:13px;cursor:pointer}
+  button:hover:not(:disabled){border-color:var(--accent);color:var(--accent)}
+  button.primary{background:var(--accent);border-color:var(--accent);color:#06121f;font-weight:600}
+  button.danger{background:var(--bad);border-color:var(--bad);color:#fff;font-weight:600}
+  button:disabled{opacity:.45;cursor:not-allowed}
+  button.attn{background:var(--warn);border-color:var(--warn);color:#12100a;font-weight:600}
+  .btnRow{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+  .note{font-size:12px;color:var(--muted);margin-top:8px}
+  .warn{font-size:12px;color:var(--warn)}
+  .ok{color:var(--good)}
+  .bad{color:var(--bad)}
+  table{width:100%;border-collapse:collapse;font-size:12.5px}
+  th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--border);white-space:nowrap}
+  th{color:var(--muted);font-weight:600;font-size:11.5px;text-transform:uppercase;letter-spacing:.03em}
+  td.num,th.num{text-align:right}
+  .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px}
+  .kpi{background:var(--panel2);border:1px solid var(--border);border-radius:6px;padding:10px}
+  .kpi .k{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.03em}
+  .kpi .v{font-size:18px;font-weight:600;margin-top:2px}
+  pre{background:#0b0f14;border:1px solid var(--border);border-radius:6px;padding:12px;
+      overflow:auto;font-size:12px;margin:0;max-height:340px}
+  .summary{cursor:pointer;padding:11px 14px;font-size:13px;color:var(--muted);
+           text-transform:uppercase;letter-spacing:.04em}
+  .summary.tw{display:flex;justify-content:space-between;align-items:center}
+  details[open] > .summary{border-bottom:1px solid var(--border)}
+  #msg{margin-top:10px;font-size:13px;min-height:18px}
+  .linotice{font-size:12px;padding:8px 10px;border-radius:6px;margin-bottom:10px;
+            border:1px solid var(--border);background:var(--panel2)}
+  .linotice.on{border-color:var(--bad);color:var(--bad)}
+  .linotice.off{border-color:var(--warn);color:var(--warn)}
+  code{background:var(--panel2);padding:1px 5px;border-radius:4px;font-size:12px}
+  a{color:var(--accent)}
+  a:visited{color:#a371f7}
+
+  .zerodha-wrap{margin:0 16px 16px}\n  .zerodha-wrap>summary{cursor:pointer;padding:12px 14px;background:var(--panel);border:1px solid var(--border);border-radius:8px;color:var(--fg);font-weight:600}\n  .zerodha-wrap[open]>summary{border-radius:8px 8px 0 0;border-bottom:0}\n  .zerodha-wrap > main{margin:0}\n  .indmoney-wrap{margin:0 16px 18px}
+  .indmoney-wrap>summary{cursor:pointer;padding:12px 14px;background:var(--panel);border:1px solid var(--border);border-radius:8px;color:var(--fg);font-weight:600}
+  .indmoney-wrap[open]>summary{border-radius:8px 8px 0 0;border-bottom:0}
+  .indmoney-frame{display:block;width:100%;height:1450px;border:1px solid var(--border);border-radius:0 0 8px 8px;background:var(--bg)}
+
+</style>
+</head>
+<body>
+<header>
+  <b>Broker</b>
+  <nav class="arena-nav" aria-label="Trading pages">
+    <a href="/research/continuation" class="arena-nav-link">Continuation</a>
+    <a href="/paper/paper-live" class="arena-nav-link">Paper Trading</a>
+    <a href="/live/live-trade" class="arena-nav-link">Live Trading</a>
+    <a href="/broker/broker" class="arena-nav-link active">Broker</a>
+  </nav>
+  <span class="pill" id="brokerPill" data-state="warn">checking…</span>
+  <span class="pill" id="safetyPill">live ordering off</span>
+  <span class="spacer"></span>
+  <span class="pill" id="clock">—</span>
+</header>
+
+<details class="zerodha-wrap" open>
+  <summary>Zerodha · click to open / close</summary>
+<main>
+  <!-- ───────────────────────────── left column: connection + settings ── -->
+  <div>
+    <section>
+      <h2>1 · Connection</h2>
+      <div class="body">
+        <div id="connBox" class="linotice">Reading status…</div>
+
+        <label class="row"><span>Kite API key</span></label>
+        <input type="text" id="apiKey" placeholder="from developers.kite.trade" autocomplete="off">
+
+        <label class="row" style="margin-top:8px"><span>API secret</span></label>
+        <input type="password" id="apiSecret" placeholder="stored only in broker_secrets.json" autocomplete="off">
+
+        <label class="row" style="margin-top:8px"><span>Login callback port</span>
+          <input type="number" id="cfgCallbackPort" min="1024" max="65535" step="1" style="width:96px"></label>
+        <div class="btnRow" style="margin-top:6px">
+          <button id="portCheckBtn">Check port</button>
+          <button id="useFreePortBtn" hidden>Use a free port</button>
+        </div>
+
+        <div class="btnRow">
+          <button id="saveCredsBtn" class="primary">Save credentials</button>
+          <button id="connectBtn">Connect to Zerodha</button>
+          <button id="logoutBtn">Forget token</button>
+        </div>
+        <div class="note" id="loginNote">
+          Credentials are written to <code>broker_secrets.json</code> (permissions 600, git-ignored) —
+          never to the page or the log. The API key is also readable there for the login URL.
+        </div>
+        <div class="note" id="redirectNote"></div>
+        <div class="note" id="portNote"></div>
+      </div>
+    </section>
+
+    <section>
+      <h2>2 · Order defaults</h2>
+      <div class="body">
+        <label class="row"><span>Exchange</span>
+          <select id="cfgExchange">
+            <option>NSE</option><option>BSE</option><option>NFO</option>
+            <option>BFO</option><option>MCX</option>
+          </select></label>
+        <label class="row"><span>Product</span>
+          <select id="cfgProduct">
+            <option value="CNC">CNC — delivery</option>
+            <option value="MIS">MIS — intraday</option>
+            <option value="NRML">NRML — F&amp;O carry</option>
+          </select></label>
+        <label class="row"><span>Variety</span>
+          <select id="cfgVariety">
+            <option value="regular">regular</option>
+            <option value="amo">amo — after market order</option>
+          </select></label>
+        <label class="row"><span>Order type</span>
+          <select id="cfgOrderType">
+            <option>MARKET</option><option>LIMIT</option>
+            <option>SL</option><option>SL-M</option>
+          </select></label>
+        <label class="row"><span>Validity</span>
+          <select id="cfgValidity">
+            <option>DAY</option><option>IOC</option>
+          </select></label>
+        <label class="row"><span>Market protection %</span>
+          <input type="number" id="cfgProtection" step="0.5" min="0" max="10"></label>
+        <label class="row"><span>Default quantity</span>
+          <input type="number" id="cfgQty" step="1" min="1"></label>
+        <label class="row"><span>Quantity is lots (F&amp;O)</span>
+          <input type="checkbox" id="cfgLots"></label>
+        <label class="row"><span>Order tag</span>
+          <input type="text" id="cfgTag" maxlength="20" style="width:120px"></label>
+        <div class="note">
+          Kite requires <code>market_protection</code> for MARKET and SL-M orders; 2.0 is a safe default.
+          Product/variety here are the defaults for every order built on this page.
+        </div>
+        <div class="btnRow"><button id="saveSettingsBtn" class="primary">Save settings</button></div>
+      </div>
+    </section>
+
+    <section>
+      <h2>3 · Safety</h2>
+      <div class="body">
+        <div id="liveNotice" class="linotice off">Live ordering is OFF — orders cannot be sent.</div>
+        <label class="row"><span>Live ordering master switch</span>
+          <input type="checkbox" id="cfgLive"></label>
+        <label class="row"><span>Max quantity per order</span>
+          <input type="number" id="cfgMaxQty" step="1" min="1"></label>
+        <label class="row"><span>Max orders per day</span>
+          <input type="number" id="cfgMaxOrders" step="1" min="1"></label>
+        <div class="note">
+          Two independent gates: this switch, plus typing
+          <code id="phraseHint">PLACE REAL ORDER</code> before any send.
+          Dry run always works and never contacts the order endpoint.
+        </div>
+        <div class="btnRow"><button id="saveSafetyBtn" class="primary">Save safety settings</button></div>
+      </div>
+    </section>
+  </div>
+
+  <!-- ───────────────────────────── right column: account + order test ── -->
+  <div>
+    <section>
+      <h2>Account</h2>
+      <div class="body">
+        <div class="kpis">
+          <div class="kpi"><div class="k">User</div><div class="v" id="kpiUser">—</div></div>
+          <div class="kpi"><div class="k">Cash available</div><div class="v" id="kpiCash">—</div></div>
+          <div class="kpi"><div class="k">Margin available</div><div class="v" id="kpiMargin">—</div></div>
+          <div class="kpi"><div class="k">Open positions</div><div class="v" id="kpiPos">—</div></div>
+          <div class="kpi"><div class="k">Orders today</div><div class="v" id="kpiOrders">—</div></div>
+        </div>
+        <div class="btnRow">
+          <button id="refreshBtn">Refresh account</button>
+          <button id="fetchOrdersBtn">Show today's orders</button>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <h2>Order test</h2>
+      <div class="body">
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:10px">
+          <label class="row" style="flex-direction:column;align-items:stretch;gap:4px">
+            <span>Symbol</span><input type="text" id="ordSymbol" placeholder="NSEI → use the tradingsymbol" value="NSEI">
+          </label>
+          <label class="row" style="flex-direction:column;align-items:stretch;gap:4px">
+            <span>Side</span>
+            <select id="ordSide"><option>BUY</option><option>SELL</option></select>
+          </label>
+          <label class="row" style="flex-direction:column;align-items:stretch;gap:4px">
+            <span>Quantity</span><input type="number" id="ordQty" min="1" step="1" value="1">
+          </label>
+          <label class="row" style="flex-direction:column;align-items:stretch;gap:4px">
+            <span>Price (LIMIT/SL)</span><input type="number" id="ordPrice" step="0.05" placeholder="optional">
+          </label>
+          <label class="row" style="flex-direction:column;align-items:stretch;gap:4px">
+            <span>Trigger (SL/SL-M)</span><input type="number" id="ordTrigger" step="0.05" placeholder="optional">
+          </label>
+        </div>
+        <div class="btnRow">
+          <button id="previewBtn" class="primary">Preview order</button>
+          <button id="dryRunBtn">Dry run (safe)</button>
+        </div>
+        <div id="previewBox" style="margin-top:12px"></div>
+
+        <div style="margin-top:14px;border-top:1px solid var(--border);padding-top:12px">
+          <div class="warn" style="margin-bottom:6px">
+            Real order — only works with the master switch on and the phrase typed exactly.
+          </div>
+          <label class="row" style="justify-content:flex-start;gap:8px">
+            <span>Type</span>
+            <input type="text" id="confirmPhrase" class="grow" placeholder="PLACE REAL ORDER" autocomplete="off">
+          </label>
+          <div class="btnRow">
+            <button id="sendBtn" class="danger" disabled>Send real order</button>
+          </div>
+          <div id="sendResult" class="note"></div>
+        </div>
+      </div>
+    </section>
+
+<section id="gttTest">
+  <h2>GTT order test</h2>
+  <div class="body">
+    <div class="warn" style="margin-bottom:10px">GTT is a real broker trigger, not a paper order. Preview and dry run do not create it. Use a broker-whitelisted static IP before any real GTT submission.</div>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px">
+      <label class="row" style="flex-direction:column;align-items:stretch;gap:4px"><span>Symbol</span><input id="gttSymbol" type="text" placeholder="e.g. TATAGOLD"></label>
+      <label class="row" style="flex-direction:column;align-items:stretch;gap:4px"><span>Exchange</span><select id="gttExchange"><option>NSE</option><option>BSE</option><option>NFO</option><option>BFO</option><option>MCX</option></select></label>
+      <label class="row" style="flex-direction:column;align-items:stretch;gap:4px"><span>GTT type</span><select id="gttType"><option value="single">Single trigger</option><option value="two-leg">OCO · stop + target</option></select></label>
+      <label class="row" style="flex-direction:column;align-items:stretch;gap:4px"><span>Side (both OCO legs)</span><select id="gttSide"><option>BUY</option><option>SELL</option></select></label>
+      <label class="row" style="flex-direction:column;align-items:stretch;gap:4px"><span>Product</span><select id="gttProduct"><option>CNC</option><option>MIS</option><option>NRML</option></select></label>
+      <label class="row" style="flex-direction:column;align-items:stretch;gap:4px"><span>Quantity</span><input id="gttQty" type="number" min="1" step="1" value="1"></label>
+    </div>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px;margin-top:8px">
+      <label class="row" style="flex-direction:column;align-items:stretch;gap:4px"><span id="gttTrigger1Label">Trigger price</span><input id="gttTrigger1" type="number" min="0.05" step="0.05" placeholder="required"></label>
+      <label class="row" style="flex-direction:column;align-items:stretch;gap:4px"><span id="gttLimit1Label">Limit price when triggered</span><input id="gttLimit1" type="number" min="0.05" step="0.05" placeholder="required"></label>
+      <label class="row gttOcoField" style="display:none;flex-direction:column;align-items:stretch;gap:4px"><span>Other trigger price (OCO)</span><input id="gttTrigger2" type="number" min="0.05" step="0.05" placeholder="required for OCO"></label>
+      <label class="row gttOcoField" style="display:none;flex-direction:column;align-items:stretch;gap:4px"><span>Other leg limit price</span><input id="gttLimit2" type="number" min="0.05" step="0.05" placeholder="required for OCO"></label>
+    </div>
+    <div class="note">Kite will fetch the current LTP for the GTT condition. OCO uses two trigger values and two LIMIT orders; their order is paired by list position.</div>
+    <div class="btnRow"><button id="gttPreviewBtn" class="primary">Preview GTT</button><button id="gttDryBtn">Dry run (safe)</button></div>
+    <pre id="gttPreviewBox" style="margin-top:10px">Enter symbol, quantity, trigger and limit values, then preview.</pre>
+    <div style="margin-top:14px;border-top:1px solid var(--border);padding-top:12px">
+      <div class="warn">Creating a real GTT stores a live trigger with Zerodha. It may later place an order automatically when reached.</div>
+      <label class="row" style="justify-content:flex-start;gap:8px"><span>Type</span><input id="gttConfirm" type="text" class="grow" placeholder="PLACE REAL ORDER" autocomplete="off"></label>
+      <div class="btnRow"><button id="gttSendBtn" class="danger" disabled>Create real GTT</button></div>
+      <div id="gttResult" class="note"></div>
+    </div>
+  </div>
+</section>
+
+    <details id="positionsDisclosure" open>
+      <summary class="summary tw"><span>Positions</span><span id="posCount" class="pill">0</span></summary>
+      <div class="body" id="positionsBody"><div class="note">Not loaded.</div></div>
+    </details>
+
+    <details id="ordersDisclosure">
+      <summary class="summary tw"><span>Today's orders</span><span id="ordCount" class="pill">0</span></summary>
+      <div class="body" id="ordersBody"><div class="note">Not loaded.</div></div>
+    </details>
+
+    <details id="rawDisclosure">
+      <summary class="summary">Diagnostics · last response</summary>
+      <div class="body"><pre id="rawBox">—</pre></div>
+    </details>
+  </div>
+</main>
+</details>
+
+<details class="indmoney-wrap">
+  <summary>INDmoney / INDstocks · click to open</summary>
+  <iframe class="indmoney-frame" title="INDmoney broker controls" src="/indmoney/broker?embedded=1" loading="lazy"></iframe>
+</details>
+
+
+
+<script>
+'use strict';
+
+const $ = id => document.getElementById(id);
+const state = { status: null, settings: null, phrase: 'PLACE REAL ORDER' };
+
+function money(v){
+  if (v === null || v === undefined || v === '' || Number.isNaN(Number(v))) return '—';
+  return '₹' + Number(v).toLocaleString('en-IN', {maximumFractionDigits: 2});
+}
+function esc(s){
+  return String(s === null || s === undefined ? '' : s)
+    .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+}
+function setMsg(text, cls){
+  const box = $('connBox');
+  box.className = 'linotice ' + (cls || '');
+  box.innerHTML = text;
+}
+function raw(label, payload){
+  $('rawBox').textContent = label + '\n' + JSON.stringify(payload, null, 2);
+}
+async function api(path, opts){
+  const r = await fetch(path, Object.assign({headers:{'Content-Type':'application/json'}}, opts || {}));
+  let body;
+  try { body = await r.json(); } catch (e) { body = {ok:false, error:'bad_json'}; }
+  return body;
+}
+function post(path, data){
+  return api(path, {method:'POST', body: JSON.stringify(data || {})});
+}
+
+// ───────────────────────────────────────────────────────────── status ──
+async function loadStatus(){
+  const res = await api('/broker/api/broker/status');
+  state.status = res.data || {};
+  const s = state.status;
+  state.phrase = (res.self_test && res.self_test.confirm_phrase) || 'PLACE REAL ORDER';
+  $('phraseHint').textContent = state.phrase;
+
+  const pill = $('brokerPill');
+  if (!s.kiteconnect_installed){
+    pill.dataset.state = 'bad';
+    pill.textContent = 'kiteconnect missing';
+    setMsg('<b>kiteconnect is not installed.</b> Run <code>pip install kiteconnect</code> in the same ' +
+           'environment that runs Arena, then restart the server.', 'bad');
+  } else if (s.connected){
+    pill.dataset.state = 'ok';
+    pill.textContent = 'connected · ' + (s.user_id || '');
+    setMsg('<b class="ok">Connected</b> to Zerodha as ' + esc(s.user_name || s.user_id || '') +
+           (s.broker ? ' (' + esc(s.broker) + ')' : '') + '. Token expires at midnight IST.', '');
+  } else if (s.token_set){
+    pill.dataset.state = 'warn';
+    pill.textContent = 'token invalid';
+    setMsg('<b>Saved token was rejected.</b> Kite tokens expire at midnight IST and only work ' +
+           'with the API key that created them.<br>' + esc(s.connect_hint || '') +
+           '<br>Press <b>Connect to Zerodha</b> — the stale token is deleted first, so this ' +
+           'does not carry over.', 'off');
+  } else if (!s.api_key_set){
+    pill.dataset.state = 'warn';
+    pill.textContent = 'no credentials';
+    setMsg('Add your Kite <b>API key</b> and <b>secret</b> below, save, then Connect.', 'off');
+  } else {
+    pill.dataset.state = 'warn';
+    pill.textContent = 'not connected';
+    setMsg('Credentials saved. Press <b>Connect to Zerodha</b> — a browser tab opens for login.', 'off');
+  }
+
+  $('safetyPill').textContent = s.live_order_enabled ? 'LIVE ordering ON' : 'live ordering off';
+  $('safetyPill').style.color = s.live_order_enabled ? 'var(--bad)' : '';
+  $('kpiUser').textContent = s.user_id || '—';
+  $('kpiOrders').textContent = (s.orders_placed_today || 0) + ' / ' + (s.max_orders_per_day || '—');
+  if (s.api_key_preview) $('apiKey').placeholder = 'saved: ' + s.api_key_preview;
+  $('apiSecret').placeholder = s.api_secret_set ? 'saved — leave blank to keep' : 'stored only in broker_secrets.json';
+  if (document.activeElement !== $('cfgCallbackPort')) $('cfgCallbackPort').value = s.callback_port || 5050;
+  $('redirectNote').innerHTML = 'Copy this into the Kite app\'s <b>Redirect URL</b> field: <code>' +
+    esc(s.redirect_url || ('http://127.0.0.1:' + (s.callback_port || 5050) + '/callback')) + '</code>';
+  if (s.callback_port_busy){
+    $('portNote').innerHTML = '<span class="bad">Port ' + s.callback_port +
+      ' is already in use</span> — login cannot start. Press <b>Check port</b> to see which app ' +
+      'holds it, or <b>Use a free port</b>.';
+  } else {
+    $('portNote').textContent = '';
+  }
+  $('sendBtn').disabled = !(s.live_order_enabled && s.connected);
+  // the usual stall is "credentials saved, never pressed Connect" — make it obvious
+  const needsLogin = !!(s.api_key_set && s.api_secret_set && !s.connected);
+  $('connectBtn').classList.toggle('attn', needsLogin);
+  $('connectBtn').textContent = needsLogin ? 'Connect to Zerodha — do this now' : 'Connect to Zerodha';
+  $('liveNotice').className = 'linotice ' + (s.live_order_enabled ? 'on' : 'off');
+  $('liveNotice').textContent = s.live_order_enabled
+    ? 'Live ordering is ON. A real order needs the phrase typed below.'
+    : 'Live ordering is OFF — orders cannot be sent.';
+  return s;
+}
+
+async function loadSettings(){
+  const res = await api('/broker/api/broker/settings');
+  const c = res.data || {};
+  state.settings = c;
+  const set = (id, v) => { if (v !== undefined && v !== null && $(id)) $(id).value = v; };
+  set('cfgExchange', c.exchange); set('cfgProduct', c.product); set('cfgVariety', c.variety);
+  set('cfgOrderType', c.order_type); set('cfgValidity', c.validity);
+  set('cfgProtection', c.market_protection); set('cfgQty', c.default_quantity);
+  set('cfgTag', c.default_tag); set('cfgMaxQty', c.max_quantity_per_order);
+  set('cfgMaxOrders', c.max_orders_per_day);
+  $('cfgLots').checked = !!c.quantity_is_lots;
+  $('cfgLive').checked = !!c.live_order_enabled;
+  return c;
+}
+
+async function loadAccount(){
+  const m = await api('/broker/api/broker/margins');
+  if (m.ok){
+    $('kpiCash').textContent = money(m.data.equity_cash);
+    $('kpiMargin').textContent = money(m.data.equity_margin_available);
+  } else {
+    $('kpiCash').textContent = '—'; $('kpiMargin').textContent = '—';
+    raw('margins', m);
+  }
+  const p = await api('/broker/api/broker/positions');
+  if (p.ok){
+    const rows = (p.data.net || []);
+    $('kpiPos').textContent = rows.length;
+    $('posCount').textContent = rows.length;
+    $('positionsBody').innerHTML = rows.length ? table(rows, [
+      ['tradingsymbol','Symbol'],['exchange','Ex'],['product','Prod'],
+      ['quantity','Qty','num'],['average_price','Avg','num'],
+      ['last_price','LTP','num'],['pnl','P&L','num']
+    ]) : '<div class="note">No open positions.</div>';
+  } else {
+    $('positionsBody').innerHTML = '<div class="note bad">' + esc(p.hint || p.error) + '</div>';
+  }
+}
+
+function table(rows, cols){
+  const head = '<tr>' + cols.map(c => '<th class="' + (c[2]||'') + '">' + c[1] + '</th>').join('') + '</tr>';
+  const body = rows.map(r => '<tr>' + cols.map(c => {
+    let v = r[c[0]];
+    if (c[2] === 'num' && v !== null && v !== undefined && v !== '') v = Number(v).toLocaleString('en-IN', {maximumFractionDigits: 2});
+    return '<td class="' + (c[2]||'') + '">' + esc(v === null || v === undefined ? '—' : v) + '</td>';
+  }).join('') + '</tr>').join('');
+  return '<table>' + head + body + '</table>';
+}
+
+async function loadOrders(){
+  const res = await api('/broker/api/broker/orders');
+  if (!res.ok){
+    $('ordersBody').innerHTML = '<div class="note bad">' + esc(res.hint || res.error) + '</div>';
+    return;
+  }
+  const rows = res.data || [];
+  $('ordCount').textContent = rows.length;
+  $('ordersBody').innerHTML = rows.length ? table(rows, [
+    ['order_timestamp','Time'],['tradingsymbol','Symbol'],['transaction_type','Side'],
+    ['quantity','Qty','num'],['filled_quantity','Filled','num'],
+    ['average_price','Avg','num'],['status','Status'],['order_type','Type'],['product','Prod'],
+    ['order_id','Order id']
+  ]) : '<div class="note">No orders today.</div>';
+  raw('orders', res);
+}
+
+// ──────────────────────────────────────────────────── order test flow ──
+function orderPayload(){
+  return {
+    symbol: $('ordSymbol').value.trim().toUpperCase(),
+    side: $('ordSide').value,
+    quantity: parseInt($('ordQty').value, 10) || 1,
+    price: $('ordPrice').value ? Number($('ordPrice').value) : null,
+    trigger_price: $('ordTrigger').value ? Number($('ordTrigger').value) : null
+  };
+}
+
+function renderPreview(data){
+  const p = data.params || {};
+  const problems = data.problems || [];
+  let html = '<div class="linotice ' + (problems.length ? 'off' : '') + '">';
+  html += '<b>' + esc(p.transaction_type) + ' ' + esc(p.quantity) + ' × ' + esc(p.tradingsymbol) + '</b> · ' +
+          esc(p.order_type) + ' · ' + esc(p.product) + ' · ' + esc(p.variety) + ' · ' + esc(p.exchange);
+  if (data.last_price) html += ' · LTP ' + money(data.last_price);
+  if (data.estimated_value) html += ' · value ' + money(data.estimated_value);
+  if (data.margin_required) html += ' · margin ' + money(data.margin_required);
+  html += '</div>';
+  if (problems.length){
+    html += '<ul class="warn" style="margin:8px 0 0 18px">' +
+            problems.map(p2 => '<li>' + esc(p2) + '</li>').join('') + '</ul>';
+  }
+  html += '<pre style="margin-top:10px">' + esc(JSON.stringify(p, null, 2)) + '</pre>';
+  $('previewBox').innerHTML = html;
+}
+
+// ─────────────────────────────────────────────────────────── wiring ──
+$('saveCredsBtn').onclick = async () => {
+  const body = {};
+  if ($('apiKey').value.trim()) body.api_key = $('apiKey').value.trim();
+  if ($('apiSecret').value.trim()) body.api_secret = $('apiSecret').value.trim();
+  body.callback_port = parseInt($('cfgCallbackPort').value, 10) || 5050;
+  if (!Object.keys(body).length){ setMsg('Nothing to save — both fields are blank.', 'off'); return; }
+  const res = await post('/broker/api/broker/settings', body);
+  if (res.ok){
+    $('apiKey').value = ''; $('apiSecret').value = '';
+    setMsg('Credentials saved to <code>broker_secrets.json</code>. Now press <b>Connect to Zerodha</b>.', '');
+    await loadStatus();
+  } else {
+    setMsg('Could not save credentials: ' + esc(res.error || ''), 'bad');
+  }
+};
+
+$('connectBtn').onclick = async () => {
+  const res = await post('/broker/api/broker/login', {});
+  if (!res.ok){
+    let extra = '';
+    if (res.error === 'port_busy'){
+      if (res.owner){
+        extra += '<br>Held by <b>' + esc(res.owner.command) + '</b> (pid ' + esc(res.owner.pid) + ').';
+      }
+      if (res.suggested_port){
+        extra += '<br>A free port is <b>' + res.suggested_port + '</b> — ' +
+                 'press <b>Use a free port</b> under the port field.';
+        $('useFreePortBtn').hidden = false;
+        $('useFreePortBtn').dataset.port = res.suggested_port;
+      }
+    }
+    setMsg('<b>Cannot start login:</b> ' + esc(res.hint || res.error) + extra, 'bad');
+    return;
+  }
+  setMsg('Login server listening on port ' + res.callback_port + '.' +
+         (res.stale_token_cleared ? ' The old token was deleted.' : '') +
+         '<br>Opening the Kite login page in your browser… if no tab appears, ' +
+         '<a href="' + esc(res.login_url) + '" target="_blank" rel="noopener">click here</a>.', 'off');
+  const timer = setInterval(async () => {
+    const st = await api('/broker/api/broker/login/state');
+    if (st.data && st.data.state === 'success'){
+      clearInterval(timer);
+      await loadStatus(); await loadAccount();
+    } else if (st.data && st.data.browser_opened === false){
+      $('loginNote').innerHTML = '<span class="warn">The browser could not be opened automatically. ' +
+        'Use the link in the box above, or copy this into a new tab:</span><br><code>' +
+        esc(st.data.login_url || '') + '</code>';
+    } else if (st.data && st.data.state === 'error'){
+      clearInterval(timer);
+      setMsg('<b>Login failed:</b> ' + esc(st.data.message || ''), 'bad');
+    }
+  }, 1500);
+};
+
+$('logoutBtn').onclick = async () => {
+  await post('/broker/api/broker/logout', {});
+  setMsg('Access token removed. Press Connect when you want a new one.', 'off');
+  await loadStatus();
+};
+
+async function saveConfig(fields){
+  const payload = {};
+  fields.forEach(f => payload[f[0]] = f[1]());
+  const res = await post('/broker/api/broker/settings', payload);
+  if (res.ok){ await loadSettings(); await loadStatus(); setMsg('Settings saved.', ''); }
+  else setMsg('Settings not saved: ' + esc(res.error || ''), 'bad');
+  return res;
+}
+
+$('saveSettingsBtn').onclick = () => saveConfig([
+  ['exchange', () => $('cfgExchange').value],
+  ['product', () => $('cfgProduct').value],
+  ['variety', () => $('cfgVariety').value],
+  ['order_type', () => $('cfgOrderType').value],
+  ['validity', () => $('cfgValidity').value],
+  ['market_protection', () => Number($('cfgProtection').value)],
+  ['default_quantity', () => parseInt($('cfgQty').value, 10) || 1],
+  ['quantity_is_lots', () => $('cfgLots').checked],
+  ['default_tag', () => $('cfgTag').value]
+]);
+
+$('saveSafetyBtn').onclick = async () => {
+  if ($('cfgLive').checked){
+    const ok = confirm('Turn ON live ordering? Real orders will be possible once you also type ' +
+                       state.phrase + '.');
+    if (!ok) { $('cfgLive').checked = false; return; }
+  }
+  await saveConfig([
+    ['live_order_enabled', () => $('cfgLive').checked],
+    ['max_quantity_per_order', () => parseInt($('cfgMaxQty').value, 10) || 1],
+    ['max_orders_per_day', () => parseInt($('cfgMaxOrders').value, 10) || 1]
+  ]);
+};
+
+async function checkPort(){
+  const port = parseInt($('cfgCallbackPort').value, 10) || 5050;
+  const res = await api('/broker/api/broker/port-check?port=' + port);
+  if (!res.ok){ $('portNote').innerHTML = '<span class="bad">Could not check that port.</span>'; return; }
+  const d = res.data;
+  if (!d.busy){
+    $('portNote').innerHTML = '<span class="ok">Port ' + d.port + ' is free.</span> ' +
+      'Redirect URL: <code>' + esc(d.redirect_url) + '</code>';
+    $('useFreePortBtn').hidden = true;
+  } else {
+    const owner = d.owner ? (' by <b>' + esc(d.owner.command) + '</b> (pid ' + esc(d.owner.pid) + ')') : '';
+    $('portNote').innerHTML = '<span class="bad">Port ' + d.port + ' is in use' + owner + '.</span> ' +
+      'A free one is <b>' + d.suggested_port + '</b>.';
+    $('useFreePortBtn').hidden = !d.suggested_port;
+    $('useFreePortBtn').dataset.port = d.suggested_port || '';
+  }
+}
+
+$('portCheckBtn').onclick = checkPort;
+
+$('useFreePortBtn').onclick = async () => {
+  const port = parseInt($('useFreePortBtn').dataset.port, 10);
+  if (!port){ return; }
+  $('cfgCallbackPort').value = port;
+  const res = await post('/broker/api/broker/settings', {callback_port: port});
+  if (res.ok){
+    $('portNote').innerHTML = 'Saved port <b>' + port + '</b>. Paste this into the Kite app' +
+      ' Redirect URL field: <code>http://127.0.0.1:' + port + '/callback</code><br>' +
+      'Then press <b>Connect to Zerodha</b>.';
+    $('useFreePortBtn').hidden = true;
+    await loadStatus();
+  } else {
+    $('portNote').innerHTML = '<span class="bad">Could not save the port.</span>';
+  }
+};
+
+$('previewBtn').onclick = async () => {
+  const res = await post('/broker/api/broker/preview', orderPayload());
+  if (!res.ok){ $('previewBox').innerHTML = '<div class="note bad">' + esc(res.hint || res.error) + '</div>'; return; }
+  renderPreview(res.data); raw('preview', res);
+};
+
+$('dryRunBtn').onclick = async () => {
+  const payload = Object.assign(orderPayload(), {dry_run: true});
+  const res = await post('/broker/api/broker/order', payload);
+  if (res.ok){
+    renderPreview(res.data || {});
+    $('sendResult').innerHTML = '<span class="ok">Dry run complete — nothing was sent.</span>';
+  } else {
+    $('sendResult').innerHTML = '<span class="bad">' + esc(res.hint || res.error) + '</span>';
+  }
+  raw('dry run', res);
+};
+
+$('sendBtn').onclick = async () => {
+  const payload = Object.assign(orderPayload(), {confirm: $('confirmPhrase').value, dry_run: false});
+  $('sendResult').innerHTML = 'Sending…';
+  const res = await post('/broker/api/broker/order', payload);
+  if (res.ok){
+    $('sendResult').innerHTML = '<span class="ok">Order placed · id ' + esc(res.order_id || '') + '</span>';
+    $('confirmPhrase').value = '';
+    await loadOrders(); await loadStatus(); await loadAccount();
+  } else {
+    $('sendResult').innerHTML = '<span class="bad">' + esc(res.hint || res.error) + '</span>';
+  }
+  raw('order', res);
+};
+
+$('refreshBtn').onclick = loadAccount;
+$('fetchOrdersBtn').onclick = loadOrders;
+
+// ─────────────────────────────────────────────────────────── GTT order ──
+function gttPayload(){
+  const type = $('gttType').value;
+  return {trigger_type:type, symbol:$('gttSymbol').value.trim(),
+    exchange:$('gttExchange').value, side:$('gttSide').value,
+    product:$('gttProduct').value, quantity:parseInt($('gttQty').value,10)||0,
+    trigger1:$('gttTrigger1').value, limit1:$('gttLimit1').value,
+    trigger2:$('gttTrigger2').value, limit2:$('gttLimit2').value};
+}
+function renderGttResult(label, result){
+  $('gttPreviewBox').textContent = label + '\n' + JSON.stringify(result, null, 2);
+  raw(label, result);
+}
+$('gttType').onchange = () => {
+  const oco = $('gttType').value === 'two-leg';
+  document.querySelectorAll('.gttOcoField').forEach(el => el.style.display = oco ? 'flex' : 'none');
+};
+$('gttConfirm').oninput = () => {
+  $('gttSendBtn').disabled = $('gttConfirm').value.trim().toUpperCase() !== state.phrase;
+};
+$('gttPreviewBtn').onclick = async () => {
+  const result = await post('/broker/api/broker/gtt/preview', gttPayload());
+  renderGttResult('GTT preview', result);
+  $('gttResult').textContent = result.ok ? 'Preview only — no GTT was created.' : (result.hint || result.error || 'Preview failed.');
+};
+$('gttDryBtn').onclick = async () => {
+  const result = await post('/broker/api/broker/gtt', Object.assign(gttPayload(), {dry_run:true}));
+  renderGttResult('GTT dry run', result);
+  $('gttResult').textContent = result.ok ? 'Dry run complete — no GTT was created.' : (result.hint || result.error || 'Dry run failed.');
+};
+$('gttSendBtn').onclick = async () => {
+  $('gttSendBtn').disabled = true;
+  $('gttResult').textContent = 'Submitting GTT…';
+  const result = await post('/broker/api/broker/gtt', Object.assign(gttPayload(), {
+    confirm:$('gttConfirm').value, dry_run:false}));
+  renderGttResult('GTT create response', result);
+  if (result.ok){
+    $('gttResult').textContent = 'GTT created · trigger ID ' + esc(result.gtt_id || (result.data && result.data.trigger_id) || 'see response');
+    $('gttConfirm').value = '';
+  } else {
+    $('gttResult').textContent = result.hint || result.error || 'GTT creation failed.';
+  }
+  $('gttSendBtn').disabled = true;
+};
+
+function tick(){
+  $('clock').textContent = new Date().toLocaleTimeString('en-IN', {hour12: false});
+}
+setInterval(tick, 1000); tick();
+
+(async function boot(){
+  await loadStatus();
+  await loadSettings();
+  await loadAccount();
+})();
+</script>
+</body>
+</html>
