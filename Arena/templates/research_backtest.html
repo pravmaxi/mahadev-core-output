@@ -570,6 +570,10 @@
           <span id="ip_sheetMsg" style="color:var(--muted);font-size:11px"></span>
         </span>
       </div>
+      <div style="margin:5px 0;color:var(--muted);font-size:11px">
+        <label title="Use one browser/server request to save the JSON preview and then run the existing Paper tick logic with the same quote. Uncheck to use the standard separate-request path."><input type="checkbox" id="continuationFastPaperPipeline" checked> Fast JSON → Paper processing (experimental; uncheck to use standard flow)</label>
+        <span id="continuationFastPaperStatus" aria-live="polite"></span>
+      </div>
       <div id="inProcessJsonStatus" style="margin:5px 0;color:var(--muted)">JSON snapshot: waiting for a fresh scan; any existing file may be stale.</div>
       <div id="inProcessPosition" style="margin:5px 0">Position: waiting for a scan.</div>
       <div id="inProcessStatus">Run a scan to view pending signals.</div>
@@ -871,9 +875,13 @@
 {% if continuation %}
 <style>
 .continuation-layout {grid-template-columns:280px minmax(0,1fr) !important;}
-#tradesWrap .tblwrap, #eventsWrap .tblwrap, section[aria-label="In Process"] .tblwrap {max-width:100%;}
-#tradesWrap table.tlog, #eventsWrap table.tlog, section[aria-label="In Process"] table.tlog {width:100%;min-width:0;table-layout:auto;}
-#tradesWrap table.tlog th, #tradesWrap table.tlog td, #eventsWrap table.tlog th, #eventsWrap table.tlog td, section[aria-label="In Process"] table.tlog th, section[aria-label="In Process"] table.tlog td {padding:5px 4px;white-space:normal;overflow-wrap:anywhere;font-size:10.5px;}
+#tradesWrap {min-width:0;}
+#tradesWrap .tblwrap {max-width:100%;overflow-x:auto;overflow-y:auto;}
+#tradesWrap table.tlog {width:max-content;min-width:1700px;table-layout:auto;}
+#tradesWrap table.tlog th, #tradesWrap table.tlog td {padding:5px 8px;white-space:nowrap;overflow-wrap:normal;font-size:10.5px;}
+#eventsWrap .tblwrap, section[aria-label="In Process"] .tblwrap {max-width:100%;}
+#eventsWrap table.tlog, section[aria-label="In Process"] table.tlog {width:100%;min-width:0;table-layout:auto;}
+#eventsWrap table.tlog th, #eventsWrap table.tlog td, section[aria-label="In Process"] table.tlog th, section[aria-label="In Process"] table.tlog td {padding:5px 4px;white-space:normal;overflow-wrap:anywhere;font-size:10.5px;}
 </style>
 {% endif %}
 <script>
@@ -1885,6 +1893,8 @@ const TRADES_SORT = [];
 const EVENTS_SORT = [];
 const expandedTradeSigs = new Set();
 let _lastTradesData = [];
+let _lastTradesStratMode = 'simple';
+let paperPreviewLatestState = null;
 let _lastEventsData = [];
 
 /* ============================ RENDERERS ============================ */
@@ -1932,10 +1942,19 @@ function renderCards(m, trades){
     `<div class="card"><div class="k">${k}</div><div class="v ${c}">${v}</div></div>`).join('');
 }
 
+function forexPriceContext(symbol){
+  const value = String(symbol || $('symbol')?.value || '').trim().toUpperCase();
+  return /(?:=X|_FX)$/.test(value) || /^(EURUSD|GBPUSD|USDJPY|AUDUSD|USDCAD|USDCHF|NZDUSD)$/.test(value);
+}
+function formatSignalPrice(value, symbol){
+  const number = Number(value);
+  if (!Number.isFinite(number)) return value == null ? '—' : String(value);
+  return forexPriceContext(symbol) ? number.toFixed(6) : String(value);
+}
 function latestSignalPrices(event, buffer, symbol){
   const level = Number(event.level);
   const valid = buffer != null && Number.isFinite(Number(buffer)) && Number.isFinite(level) && ['buy','sell'].includes(event.direction);
-  const digits = /(?:=X|_FX)$/i.test(String(symbol || '')) ? 5 : 2;
+  const digits = forexPriceContext(symbol) ? 6 : 2;
   return {level: Number.isFinite(level) ? level.toFixed(digits) : '—',
           threshold: valid ? (level + (event.direction === 'buy' ? 1 : -1) * Number(buffer)).toFixed(digits) : '—'};
 }
@@ -1986,6 +2005,80 @@ function fmtTradeTime(value){
   // ISO-shift formatting is deterministic and does not depend on device timezone.
   return new Date(milliseconds + 5.5 * 60 * 60 * 1000).toISOString().slice(0, 16).replace('T', ' ');
 }
+function fmtTradeTimeSeconds(value){
+  if (!value) return '—';
+  const milliseconds = tradeTimeMs(value);
+  if (milliseconds == null) return String(value).slice(0, 19).replace('T', ' ');
+  return new Date(milliseconds + 5.5 * 60 * 60 * 1000).toISOString().slice(0, 19).replace('T', ' ');
+}
+function fmtTradeClockSeconds(value){
+  if (!value) return '—';
+  const milliseconds = tradeTimeMs(value);
+  if (milliseconds == null) {
+    const match = String(value).match(/[T ](\d{2}:\d{2}:\d{2})/);
+    return match ? match[1] : String(value);
+  }
+  return new Date(milliseconds + 5.5 * 60 * 60 * 1000).toISOString().slice(11, 19);
+}
+function fmtHistoryTradeTime(value){
+  // Backtest history is candle-based; it cannot claim an exact execution second.
+  // Ledger fills have timestamped LTP processing times and retain seconds.
+  return CONTINUATION && continuationTradeHistoryMode === 'ledger'
+    ? fmtTradeTimeSeconds(value) : fmtTradeTime(value);
+}
+function continuationNormalizeSymbol(value){
+  const symbol = String(value || '').trim().toUpperCase().replace(/\.NS$/, '');
+  return /^(EURUSD|GBPUSD|USDJPY|AUDUSD|USDCAD|USDCHF|NZDUSD)$/.test(symbol) ? symbol + '=X' : symbol;
+}
+function ltpLedgerTradeForTrade(trade){
+  if (!CONTINUATION) return null;
+  if (trade.origin === 'ltp' && trade.entry_t) return trade;
+  const symbol = continuationNormalizeSymbol(trade.symbol || $('symbol')?.value);
+  const wantedSide = trade.side;
+  const wantedValid = tradeTimeMs(trade.valid_t);
+  const entries = Object.values(continuationPortfolioResults || {}).filter(entry =>
+    entry && entry.data && continuationNormalizeSymbol(entry.symbol) === symbol &&
+    (!trade.tf || String(entry.interval) === String(trade.tf)));
+  for (const entry of entries){
+    const candidates = (entry.data.trades || []).filter(candidate => candidate.origin === 'ltp' &&
+      candidate.side === wantedSide && candidate.entry_t);
+    const match = candidates.find(candidate => {
+      const sameId = trade.signal_id && candidate.signal_id && trade.signal_id === candidate.signal_id;
+      const sameValid = wantedValid != null && tradeTimeMs(candidate.valid_t) === wantedValid;
+      return sameId || sameValid;
+    });
+    if (match) return match;
+  }
+  return null;
+}
+function formatEntryTimeAndPrice(timestamp, price, symbol){
+  if (!timestamp || price == null || !Number.isFinite(Number(price))) return '—';
+  return `${fmtTradeClockSeconds(timestamp)} - ${formatSignalPrice(price, symbol)}`;
+}
+function ltpEntryTimeForTrade(trade){
+  const ledgerTrade = ltpLedgerTradeForTrade(trade);
+  return ledgerTrade ? formatEntryTimeAndPrice(ledgerTrade.entry_t, ledgerTrade.entry_px, trade.symbol) : '—';
+}
+function paperPositionForTrade(trade){
+  const state = paperPreviewLatestState;
+  if (!state || !CONTINUATION) return null;
+  const symbol = continuationNormalizeSymbol(trade.symbol || $('symbol')?.value);
+  const side = trade.side === 'long' ? 'BUY' : trade.side === 'short' ? 'SELL' : '';
+  if (!symbol || !side) return null;
+  const ledgerTrade = ltpLedgerTradeForTrade(trade);
+  const wantedTime = tradeTimeMs(ledgerTrade?.entry_t || trade.entry_t);
+  const positions = [...Object.values(state.positions || {}), ...(Array.isArray(state.closed) ? state.closed : [])];
+  return positions.find(position => {
+    if (continuationNormalizeSymbol(position.symbol) !== symbol || position.side !== side) return false;
+    const message = (state.processed_messages || []).find(item => item.id === position.entry_message_id);
+    return !!message && message.action === 'SIMULATED OPEN' && message.valid !== false &&
+      tradeTimeMs(message.signal_or_exit_time) === wantedTime && !!position.entry_time_utc;
+  }) || null;
+}
+function paperFillTimeForTrade(trade){
+  const position = paperPositionForTrade(trade);
+  return position ? formatEntryTimeAndPrice(position.entry_time_utc, position.entry_price, trade.symbol) : '—';
+}
 
 function newestInstantFirst(a, b){
   if (a == null && b == null) return 0;
@@ -2011,6 +2104,7 @@ function continuationSignalNewestFirst(a, b){
 
 function renderTrades(trades, stratMode){
   _lastTradesData = trades || [];
+  _lastTradesStratMode = stratMode || 'simple';
   const wrap = $('tradesWrap');
 
   if (!_lastTradesData.length){
@@ -2047,20 +2141,19 @@ function renderTrades(trades, stratMode){
         <td>${arrow}${r + 1}</td>
         ${CONTINUATION && continuationPortfolioAggregate ? `<td class="symbolLink" data-symbol="${t.symbol || ''}" title="Edit this symbol's own settings"><b>${t.symbol || '—'}</b></td><td>${t.tf || '—'}</td>` : ''}
         <td class="${t.side === 'long' ? 'buy' : 'sell'}">${t.side}</td>
-        <td>${String(t.key || 'wt').toUpperCase()}${CONTINUATION && t.entry_kind ? `<div class="mut" style="font-size:9px">${t.entry_kind}${t.exit_origin ? ' · exit ' + t.exit_origin : ''}</div>` : ''}</td>
-        ${CONTINUATION ? `<td>${t.wt_val != null ? t.wt_val : '—'}</td>` : ''}
         <td>${capital}</td>
-        <td>${fmtTradeTime(t.entry_t)}</td>
-        <td>${t.entry_px}</td>
+        <td>${fmtHistoryTradeTime(t.entry_t)}</td>
+        <td>${formatSignalPrice(t.entry_px, t.symbol)}</td>
         ${CONTINUATION ? `<td>${t.ltp ?? continuationQuote ?? '—'}</td>` : `<td>${t.wt_val != null ? t.wt_val : '—'}</td>`}
-        <td>${fmtTradeTime(t.exit_t)}</td>
-        <td>${t.exit_px}</td>
+        <td>${fmtHistoryTradeTime(t.exit_t)}</td>
+        <td>${formatSignalPrice(t.exit_px, t.symbol)}</td>
         <td>${qty}</td>
         <td>${t.bars}</td>
         ${levelsCell}
         <td class="${cls(t.pnl)}">${t.pnl}</td>
         <td class="${cls(t.pnl_pct)}">${t.pnl_pct == null ? '—' : t.pnl_pct + '%'}</td>
         <td class="mut">${t.reason}</td>
+        ${CONTINUATION ? `<td>${String(t.key || 'wt').toUpperCase()}${t.entry_kind ? ` · ${t.entry_kind}` : ''}</td><td>${t.wt_val != null ? t.wt_val : '—'}</td><td>${ltpEntryTimeForTrade(t)}</td><td>${paperFillTimeForTrade(t)}</td>` : ''}
       </tr>`;
 
     let detailRow = '';
@@ -2074,12 +2167,12 @@ function renderTrades(trades, stratMode){
            <span class="detTag">L${k + 1}</span>
            <span class="${sigCl}" style="font-weight:700;margin-right:8px;
                   display:inline-block;min-width:38px">${sigSide}</span>
-           <span style="color:var(--fg)">${fmtTradeTime(e.t)}</span>
-           <span style="color:var(--muted)"> @ </span><b>${e.px}</b>
+           <span style="color:var(--fg)">${fmtHistoryTradeTime(e.t)}</span>
+           <span style="color:var(--muted)"> @ </span><b>${formatSignalPrice(e.px, t.symbol)}</b>
            <span style="color:var(--muted)"> · qty </span><b>${e.qty}</b>
            <span style="color:var(--muted)"> → </span>
-           <span style="color:var(--fg)">${fmtTradeTime(e.t_out)}</span>
-           <span style="color:var(--muted)"> @ </span><b>${e.px_out || ''}</b>
+           <span style="color:var(--fg)">${fmtHistoryTradeTime(e.t_out)}</span>
+           <span style="color:var(--muted)"> @ </span><b>${e.px_out == null ? '' : formatSignalPrice(e.px_out, t.symbol)}</b>
            <span style="color:var(--muted)"> · leg P&L </span>
            <b class="${legCl}">${lp}</b>
            <span style="color:var(--muted)"> · </span>
@@ -2090,14 +2183,14 @@ function renderTrades(trades, stratMode){
       }).join('');
       detailRow = `
         <tr class="detailRow" data-for="${i}" style="display:${isExpanded ? '' : 'none'}">
-          <td colspan="${(isMulti ? 15 : 14) + (CONTINUATION ? 1 : 0) + (CONTINUATION && continuationPortfolioAggregate ? 2 : 0)}"
+          <td colspan="${(isMulti ? 15 : 14) + (CONTINUATION ? 3 : 0) + (CONTINUATION && continuationPortfolioAggregate ? 2 : 0)}"
               style="text-align:left;padding:8px 16px 8px 40px;
                      background:#0f1620;color:var(--muted);font-size:11px;
                      white-space:normal;border-left:3px solid var(--accent)">
             ${lines}
             <div class="detLine" style="margin-top:6px;color:var(--good)">
               <span class="detTag">EXIT</span>
-              ${fmtTradeTime(t.exit_t)}
+              ${fmtHistoryTradeTime(t.exit_t)}
               · @ <b>${t.exit_px}</b>
               · close qty <b>${qty}</b>
               · reason <b>${t.reason}</b>
@@ -2114,19 +2207,18 @@ function renderTrades(trades, stratMode){
   wrap.innerHTML = `
     <div class="chartCap">
       Trades (${_lastTradesData.length}) — ${CONTINUATION && continuationPortfolioAggregate ? 'latest open or closed trade per symbol · click a row for full symbol history' : 'click to expand'} · click a header to sort · shift-click to add a level
+      ${CONTINUATION && continuationTradeHistoryMode === 'backtest' ? '<div class="mut" style="font-size:10px;margin-top:3px">Backtest times identify the candle, not the exact execution second. Use Paper Positions / Orders for timestamped paper fills.</div>' : ''}
     </div>
     <div class="tblwrap"><table class="tlog">
       <thead><tr>
         ${th('_i', '#')}
         ${CONTINUATION && continuationPortfolioAggregate ? th('symbol', 'Symbol') + th('tf', 'TF') : ''}
         ${th('side', 'Side')}
-        ${th('key', 'Source')}
-        ${CONTINUATION ? th('wt_val', 'Valid WT Val') : ''}
         ${th('capital_used', 'Capital Used')}
-        ${th('entry_t', 'Entry time (IST)')}
+        ${th('entry_t', CONTINUATION && continuationTradeHistoryMode === 'backtest' ? 'Entry candle (IST)' : CONTINUATION ? 'Entry fill time (IST)' : 'Entry time (IST)')}
         ${th('entry_px', 'Avg entry')}
         ${CONTINUATION ? '<th title="Yahoo quote may be delayed or prior close; timestamp unavailable. Not used for simulated P&amp;L.">LTP (Yahoo)</th>' : th('wt_val', 'Valid WT Val')}
-        ${th('exit_t', 'Exit time (IST)')}
+        ${th('exit_t', CONTINUATION && continuationTradeHistoryMode === 'backtest' ? 'Exit candle (IST)' : CONTINUATION ? 'Exit fill time (IST)' : 'Exit time (IST)')}
         ${th('exit_px', 'Exit px')}
         ${th('total_qty', 'Qty')}
         ${th('bars', 'Bars')}
@@ -2134,6 +2226,7 @@ function renderTrades(trades, stratMode){
         ${th('pnl', 'P&L')}
         ${th('pnl_pct', 'Return')}
         ${th('reason', 'Reason')}
+        ${CONTINUATION ? `${th('key', 'Source')}${th('wt_val', 'Valid WT Val')}<th title="LTP ledger entry time and entry price. Not a broker fill.">LTP entry time - price (IST)</th><th title="Paper Preview fill time and fill price. Not a broker fill.">Paper entry time - price (IST)</th>` : ''}
       </tr></thead>
       <tbody>${rows}</tbody>
     </table></div>`;
@@ -2262,10 +2355,10 @@ function renderEvents(events){
       <td class="${e.direction === 'buy' ? 'buy' : 'sell'}">${e.direction}</td>
       <td>${e.source.toUpperCase()}</td>
       <td>${e.valid_t.slice(0, 16).replace('T', ' ')}</td>
-      <td>${e.level}</td>
+      <td>${formatSignalPrice(e.level, e.symbol)}</td>
       <td>${wtStr}${filtTag}</td>
       <td>${e.is_pending ? '—' : e.trigger_t.slice(0, 16).replace('T', ' ')}</td>
-      <td>${e.is_pending ? '—' : e.entry_price.toFixed(2)}</td>
+      <td>${e.is_pending ? '—' : formatSignalPrice(e.entry_price, e.symbol)}</td>
       ${CONTINUATION ? `<td>${e.is_pending ? (e.quote_crossed ? 'Quote crossed · evaluated by LTP ledger; see Trades/status' : 'Waiting (closed bars)') : (e.filtered ? 'Filtered' : 'Triggered')}</td>` : ''}
     </tr>`;
   }).join('');
@@ -2765,7 +2858,7 @@ function updateInProcess(data, cfg, recheck = false){
   const openPositions = (data.trades || []).filter(t => t.reason === 'open (estimate)');
   const position = $('inProcessPosition');
   position.textContent = openPositions.length
-    ? openPositions.map(t => `Position: ${String(t.side || '').toUpperCase()} ${t.total_qty || ''} at ${t.entry_px} · ${t.entry_kind || 'backtest_open'} · waiting for exit (persistent simulation)`).join(' | ')
+    ? openPositions.map(t => `Position: ${String(t.side || '').toUpperCase()} ${t.total_qty || ''} at ${formatSignalPrice(t.entry_px, t.symbol || cfg.symbol || data.symbol)} · ${t.entry_kind || 'backtest_open'} · waiting for exit (persistent simulation)`).join(' | ')
     : 'Position: none open in the persistent Continuation ledger.';
   if (!monitor) { status.textContent = 'Monitor unavailable: update research_backtest.py and research_routes.py, restart Arena and scan again.'; return; }
   if (monitor.status !== 'ok') { status.textContent = monitor.reason || 'Monitor unavailable.'; return; }
@@ -2776,7 +2869,7 @@ function updateInProcess(data, cfg, recheck = false){
   for (const q of signals){
     const display = continuationInProcessSignalDisplay(data, cfg, q, signals, openPositions);
     const tr = document.createElement('tr');
-    for (const val of [cfg.symbol || data.symbol || '—', cfg.interval || data.interval || '—', String(q.dir || '').toUpperCase(), q.level,
+    for (const val of [cfg.symbol || data.symbol || '—', cfg.interval || data.interval || '—', String(q.dir || '').toUpperCase(), formatSignalPrice(q.level, cfg.symbol || data.symbol),
                        formatInProcessValidTime(q.valid_t), display.validQuote ? Number(display.quote) : '—',
                        display.simpleOrder, display.simpleStatus]) {
       const td = document.createElement('td'); td.textContent = String(val); tr.appendChild(td);
@@ -2971,7 +3064,7 @@ function renderContinuationTiming(quote, jsonResult, paperResult){
 }
 
 // Save only preview messages. Never use this file as broker instructions.
-async function saveOrderPreview(data, cfg, includeProcess = true){
+async function saveOrderPreview(data, cfg, includeProcess = true, fastPaperQuote = null){
   const live = $('monitorLiveTrade').checked;
   const useProcess = includeProcess && live && $('ordersFromProcessJson').checked;
   const useTrades = live && $('ordersFromTradesJson').checked;
@@ -3001,14 +3094,46 @@ async function saveOrderPreview(data, cfg, includeProcess = true){
     quantity: Number.isFinite(Number(t.total_qty)) && Number(t.total_qty) > 0 ? Number(t.total_qty) : null});
   const open = simple ? trades.filter(t => t.reason === 'open (estimate)').map(mapTrade) : [];
   const closed = simple ? trades.filter(t => t.reason && t.reason !== 'open (estimate)' && t.exit_t).map(mapTrade) : [];
+  const previewPayload = {context:continuationConfigString(cfg), symbol:String(cfg.symbol || data.symbol || ''),
+    process_enabled:useProcess && !!monitorOk, trades_enabled:useTrades && simple,
+    trade_session:previewTradeSession, reset_trades_baseline:previewTradeBaselineReset,
+    candidates, open_trades:open, closed_trades:closed};
   try {
-    // Older backends accept this request but silently ignore entry messages.
+    if (fastPaperQuote && useTrades && simple && paperPreviewEnabled && fastPaperQuote.ltp_status === 'ok') {
+      let combined = null, combinedError = null;
+      try {
+        const combinedResponse = await fetch('/research/api/continuation/combined-preview-tick', {
+          method:'POST', headers:{'Content-Type':'application/json'},
+          body:JSON.stringify({preview:previewPayload, paper:{operation:'tick', symbol:String(cfg.symbol || data.symbol || ''),
+            ltp:Number(data.continuation?.ltp ?? fastPaperQuote.ltp), quote_time:fastPaperQuote.quote_time || null,
+            quote_received_at:fastPaperQuote.quote_received_at || null, ltp_status:fastPaperQuote.ltp_status}})});
+        combined = await combinedResponse.json();
+        if (!combinedResponse.ok || !combined.ok) throw new Error(combined.error || 'Combined preview request failed');
+      } catch(error) { combinedError = error; }
+      if (combined && combined.ok) {
+        previewTradeBaselineReset = false;
+        if (combined.paper?.ok) {
+          renderPaperPreview(combined.paper.state);
+          return {...(combined.preview || {}), combinedPaperResult:{ok:true, state:combined.paper.state, tickTiming:combined.paper.tick_timing || {}}};
+        }
+        // Queue saved; standard Paper tick retries pending IDs with deduplication.
+        return {...(combined.preview || {}), combinedPaperResult:{ok:false, reason:'error', error:combined.paper?.error || 'Combined Paper tick failed.'}};
+      }
+      // Disable the experimental path and continue this same poll using the
+      // unchanged separate-request route. A retry is safe because message IDs
+      // and Paper processed IDs make queue writes/fills idempotent.
+      const fastToggle = $('continuationFastPaperPipeline');
+      if (fastToggle) fastToggle.checked = false;
+      try { localStorage.setItem('continuation_fast_paper_pipeline_v1', 'off'); } catch(e){}
+      if ($('continuationFastPaperStatus')) $('continuationFastPaperStatus').textContent = ` Fast path failed; standard flow used (${combinedError?.message || 'server error'}).`;
+    }
+    // Standard compatibility path remains unchanged and is also the fallback.
     const capabilitiesResponse = await fetch('/research/api/continuation/order-preview', {cache:'no-store'});
     const capabilities = await capabilitiesResponse.json();
     if (!capabilitiesResponse.ok || !capabilities.ok || capabilities.trade_preview_version !== 1)
       throw new Error('Incompatible backend: replace Arena/research_routes.py with the latest FULL file and restart Arena.');
     const response = await fetch('/research/api/continuation/order-preview', {method:'POST', headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({context:continuationConfigString(cfg), symbol:String(cfg.symbol || data.symbol || ''), process_enabled:useProcess && !!monitorOk, trades_enabled:useTrades && simple, trade_session:previewTradeSession, reset_trades_baseline:previewTradeBaselineReset, candidates, open_trades:open, closed_trades:closed})});
+      body:JSON.stringify(previewPayload)});
     const result = await response.json();
     if (!response.ok || !result.ok) throw new Error(result.error || 'Preview save failed');
     previewTradeBaselineReset = false;
@@ -3021,6 +3146,20 @@ async function saveOrderPreview(data, cfg, includeProcess = true){
 
 // Paper-only consumer: no connection to a broker and no change to backtest trades.
 let paperPreviewEnabled = false, paperPreviewBusy = false, paperPreviewActiveStartMode = 'new_only';
+const CONTINUATION_FAST_PAPER_KEY = 'continuation_fast_paper_pipeline_v1';
+if (CONTINUATION) {
+  const fastToggle = $('continuationFastPaperPipeline');
+  try { if (localStorage.getItem(CONTINUATION_FAST_PAPER_KEY) === 'off') fastToggle.checked = false; } catch(e){}
+  const fastStatus = $('continuationFastPaperStatus');
+  const updateFastStatus = () => {
+    if (fastStatus) fastStatus.textContent = fastToggle.checked
+      ? ' Enabled · one request; standard signal and fill rules retained.'
+      : ' Disabled · standard separate-request flow.';
+    try { localStorage.setItem(CONTINUATION_FAST_PAPER_KEY, fastToggle.checked ? 'on' : 'off'); } catch(e){}
+  };
+  fastToggle.addEventListener('change', updateFastStatus);
+  updateFastStatus();
+}
 function paperPreviewNumber(value, digits = 2){
   const number = Number(value);
   return value == null || !Number.isFinite(number) ? '—' : number.toLocaleString(undefined, {maximumFractionDigits:digits});
@@ -3052,6 +3191,7 @@ function updatePaperPreviewStartModeStatus(){
     : `Selected: ${label(selected)} · applies on next start.`;
 }
 function renderPaperPreview(state, syncStartMode = false){
+  paperPreviewLatestState = state || null;
   paperPreviewEnabled = !!state.enabled;
   $('continuationPaperPreview').checked = paperPreviewEnabled;
   const activeStartMode = state.start_mode || 'new_only';
@@ -3079,7 +3219,7 @@ function renderPaperPreview(state, syncStartMode = false){
   if ($('paperPositionsCount')) $('paperPositionsCount').textContent = `(${positions.length})`;
   paperPreviewTableRows($('paperPreviewPositionsBody'), positions.map(p => [
     p.symbol, {text:p.side,className:p.side === 'BUY' ? 'buy' : 'sell'}, p.quantity,
-    paperPreviewNumber(p.entry_price, 6), fmtTradeTime(p.entry_time_utc), paperPreviewNumber(p.ltp, 6),
+    paperPreviewNumber(p.entry_price, 6), fmtTradeTimeSeconds(p.entry_time_utc), paperPreviewNumber(p.ltp, 6),
     {text:paperPreviewNumber(p.unrealized_pnl),className:cls(p.unrealized_pnl || 0)},
     {text:p.unrealized_pct == null ? '—' : paperPreviewNumber(p.unrealized_pct, 4) + '%',className:cls(p.unrealized_pct || 0)},
   ]), 'No open paper positions.', 8);
@@ -3121,6 +3261,7 @@ function renderPaperPreview(state, syncStartMode = false){
     return d;
   }));
   if (!audit.childNodes.length) audit.textContent = 'No processed messages.';
+  if (_lastTradesData.length && $('tradesWrap')) renderTrades(_lastTradesData, _lastTradesStratMode);
 }
 function paperPreviewOptedOut(){
   try { return localStorage.getItem(CONTINUATION_PAPER_PREVIEW_OPT_OUT_KEY) === 'stopped'; }
@@ -3703,13 +3844,16 @@ async function pollContinuationLtp(manual = false){
       updateOrderActions(lastMonitorData, lastMonitorCfg, true);
       // quote.data.trades is the committed persistent ledger view. Save its
       // changes now; do not wait for the next recalculated full scan.
-      const previewResult = await saveOrderPreview(lastMonitorData, lastMonitorCfg, false);
+      const fastPipelineOn = $('continuationFastPaperPipeline')?.checked && paperPreviewEnabled &&
+        $('monitorLiveTrade').checked && $('ordersFromTradesJson').checked;
+      const previewResult = await saveOrderPreview(lastMonitorData, lastMonitorCfg, false, fastPipelineOn ? quote : null);
       if (generation !== continuationLtpGeneration || $('run').disabled) return;
       let paperResult = null;
       if (previewResult) {
         refreshInProcessSnapshot();
         if (quote.changed) $('inProcessJsonStatus').textContent = `Committed LTP trade change sent to Trades JSON preview at ${new Date().toLocaleTimeString()} · no full scan wait.`;
-        paperResult = await paperPreviewTick(lastMonitorCfg.symbol, lastMonitorData.continuation?.ltp, quote);
+        paperResult = previewResult.combinedPaperResult ||
+          await paperPreviewTick(lastMonitorCfg.symbol, lastMonitorData.continuation?.ltp, quote);
       }
       renderContinuationTiming(quote, previewResult, paperResult);
       renderTrades(_lastTradesData, lastMonitorCfg.strategy_mode || 'simple');
@@ -5424,21 +5568,32 @@ function continuationPortfolioPayload(rows, shared){
   return body;
 }
 async function continuationPortfolioProcessJsonAndPaper(entries){
-  const quotes = {}; let first = null;
+  const quotes = {}; let first = null, needsBatchTick = false, combinedPaperProcessed = false;
   const resetEveryBaseline = previewTradeBaselineReset;
   for (const entry of entries) {
     if (!entry.data) continue;
     if (resetEveryBaseline) previewTradeBaselineReset = true;
-    await saveOrderPreview(entry.data, entry.cfg, false);
     const c = entry.data.continuation || {};
     if (!first) first = c;
+    const fastOn = !!$('continuationFastPaperPipeline')?.checked && paperPreviewEnabled &&
+      $('monitorLiveTrade').checked && $('ordersFromTradesJson').checked && c.ltp_status === 'ok';
+    // In portfolio mode, consume each symbol's just-committed message with
+    // that same symbol's just-fetched quote before moving on to the next row.
+    // This avoids making the first symbol wait for all remaining JSON writes.
+    const previewResult = await saveOrderPreview(entry.data, entry.cfg, false, fastOn ? c : null);
+    if (fastOn && previewResult?.combinedPaperResult?.ok) {
+      combinedPaperProcessed = combinedPaperProcessed || !!previewResult.combinedPaperResult.state?.last_tick_processed;
+      continue;
+    }
     quotes[entry.symbol] = {ltp:c.ltp, ltp_status:c.ltp_status, quote_time:c.quote_time || null,
       quote_received_at:c.quote_received_at || null};
+    needsBatchTick = true;
   }
-  // Retry eligible pending messages on every fresh quote map, even when this
-  // poll produced no new Trades JSON (or preview generation is disabled).
-  if (Object.keys(quotes).length) await paperPreviewTick(first?.ltp_symbol || entries[0]?.symbol,
+  // Compatibility/fallback path: save all messages first, then consume with
+  // the same per-symbol quote map. Fast successes were already consumed above.
+  if (needsBatchTick && Object.keys(quotes).length) await paperPreviewTick(first?.ltp_symbol || entries[0]?.symbol,
     first?.ltp, first || {}, quotes);
+  else if (combinedPaperProcessed) await loadSelectedJson();
 }
 function continuationSetScanButton(mode = 'idle'){
   const button = $('run');
@@ -5509,22 +5664,73 @@ function continuationRenderScanProgress(progress){
 // itself is a single long request, so without this the page could only show a
 // spinner and it was impossible to tell a slow scan from a stuck one.
 let continuationProgressPoll = null;
+let continuationProgressCursor = 0;
+let continuationProgressPollBusy = false;
+let continuationActivePortfolioScan = null;
+let continuationIncrementalProcessedKeys = new Set();
+let continuationIncrementalInFlight = new Map();
+async function continuationApplyPortfolioResultItems(items, shared, generation){
+  const successful = [];
+  for (const item of items || []) {
+    if (generation !== continuationScanGeneration) break;
+    const cfg = JSON.parse(JSON.stringify(shared)); cfg.symbol = item.symbol; cfg.interval = item.interval;
+    if (item.ok && item.data) {
+      const applied = item.data.continuation?.applied_cfg || cfg;
+      item.data.strategy_mode = applied.strategy_mode || cfg.strategy_mode;
+      item.data.continuation.client_scan_at = item.data.continuation.client_scan_at || new Date().toISOString();
+      item.data.continuation.applied_cfg = {...applied, symbol:item.symbol, interval:item.interval};
+      const entry = {key:item.key,symbol:item.symbol,interval:item.interval,cfg:item.data.continuation.applied_cfg,data:item.data};
+      continuationPortfolioResults[item.key] = entry;
+      successful.push(entry);
+      renderContinuationPortfolio();
+      if (!continuationIncrementalProcessedKeys.has(item.key)) {
+        let pending = continuationIncrementalInFlight.get(item.key);
+        if (!pending) {
+          pending = continuationPortfolioProcessJsonAndPaper([entry]).then(() => {
+            continuationIncrementalProcessedKeys.add(item.key);
+          }).catch(error => {
+            console.warn('Incremental per-symbol preview processing failed:', item.symbol, error);
+          }).finally(() => continuationIncrementalInFlight.delete(item.key));
+          continuationIncrementalInFlight.set(item.key, pending);
+        }
+        await pending;
+      }
+    } else {
+      continuationPortfolioResults[item.key] = {key:item.key,symbol:item.symbol,interval:item.interval,cfg,error:item.error || 'Scan failed'};
+      renderContinuationPortfolio();
+    }
+  }
+  return successful;
+}
 function continuationStopProgressPoll(){
   if (continuationProgressPoll) { clearInterval(continuationProgressPoll); continuationProgressPoll = null; }
 }
-function continuationStartProgressPoll(){
+function continuationStartProgressPoll(runId, shared, generation){
   continuationStopProgressPoll();
+  continuationProgressCursor = 0;
+  continuationProgressPollBusy = false;
+  continuationActivePortfolioScan = {runId, shared, generation};
+  continuationIncrementalProcessedKeys = new Set();
+  continuationIncrementalInFlight = new Map();
   const tick = async () => {
+    if (continuationProgressPollBusy) return;
+    continuationProgressPollBusy = true;
     try {
-      const response = await fetch('/research/api/continuation/portfolio/progress', {cache:'no-store'});
+      const query = `?run_id=${encodeURIComponent(runId)}&after=${continuationProgressCursor}`;
+      const response = await fetch('/research/api/continuation/portfolio/progress' + query, {cache:'no-store'});
       const progress = await response.json();
       continuationRenderScanProgress(progress);
+      if (progress?.run_id === runId && Array.isArray(progress.new_results) && progress.new_results.length) {
+        continuationProgressCursor = Number(progress.result_count) || continuationProgressCursor + progress.new_results.length;
+        await continuationApplyPortfolioResultItems(progress.new_results, shared, generation);
+      }
       if (progress && progress.busy === false && progress.finished) {
         continuationLastTiming = {total_seconds:progress.total_seconds, requested:progress.requested,
           failed:progress.failed, finished:progress.finished};
         continuationRenderLastScan();
       }
     } catch(e) { /* the scan request itself is authoritative; polling is advisory */ }
+    finally { continuationProgressPollBusy = false; }
   };
   tick();
   continuationProgressPoll = setInterval(tick, 1000);
@@ -5553,9 +5759,10 @@ async function runContinuationPortfolio(refreshRows = null, refreshing = false){
   }
   const shared = JSON.parse(JSON.stringify(continuationApplied));
   const generation = ++continuationScanGeneration;
+  const clientRunId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
   const controller = new AbortController(); continuationScanAbort = controller;
   continuationPortfolioBusy = true; continuationSetScanButton('scanning');
-  if (!refreshing) continuationStartProgressPoll();
+  if (!refreshing) continuationStartProgressPoll(clientRunId, shared, generation);
   // Apply stays usable during a portfolio scan: it writes settings (shared or one
   // symbol) and never starts its own scan, so a long 31-symbol pass must not lock
   // the user out of the only control that saves their edit.
@@ -5565,6 +5772,7 @@ async function runContinuationPortfolio(refreshRows = null, refreshing = false){
   $('continuationStatus').textContent = `Scanning ${rows.length} independent symbol(s); each uses its own TF and shared strategy settings.`;
   try {
     const requestBody = continuationPortfolioPayload(rows, shared);
+    requestBody.client_run_id = clientRunId;
     if (resyncRequest) { requestBody.resync_persistent = true; requestBody.resync_reason = resyncRequest.reason || 'manual'; }
     const response = await fetch('/research/api/continuation/portfolio/run', {method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify(requestBody), signal:controller.signal});
@@ -5576,22 +5784,14 @@ async function runContinuationPortfolio(refreshRows = null, refreshing = false){
       for (const key of Object.keys(continuationPortfolioResults)) if (!requestedKeys.has(key)) delete continuationPortfolioResults[key];
       continuationPrunePortfolioResults();
     }
-    const successful = [];
-    for (const item of payload.results) {
-      const cfg = JSON.parse(JSON.stringify(shared)); cfg.symbol = item.symbol; cfg.interval = item.interval;
-      if (item.ok && item.data) {
-        // The server echoes the config it actually applied. Trust that, not the
-        // panel's current values, so the row can never describe another rule set.
-        const applied = item.data.continuation?.applied_cfg || cfg;
-        item.data.strategy_mode = applied.strategy_mode || cfg.strategy_mode;
-        item.data.continuation.client_scan_at = new Date().toISOString();
-        item.data.continuation.applied_cfg = { ...applied, symbol: item.symbol, interval: item.interval };
-        const appliedCfg = item.data.continuation.applied_cfg;
-        continuationPortfolioResults[item.key] = {key:item.key,symbol:item.symbol,interval:item.interval,cfg:appliedCfg,data:item.data};
-        successful.push(continuationPortfolioResults[item.key]);
-      } else continuationPortfolioResults[item.key] = {key:item.key,symbol:item.symbol,interval:item.interval,cfg,error:item.error || 'Scan failed'};
-    }
-    await continuationPortfolioProcessJsonAndPaper(successful);
+    // Results already rendered and preview-processed by the progress poll are
+    // deduplicated here. Any item missed by polling is applied now, preserving
+    // the same per-symbol settings, message IDs, and Paper processing order.
+    await continuationApplyPortfolioResultItems(payload.results, shared, generation);
+    for (const key of continuationIncrementalInFlight.keys())
+      await continuationIncrementalInFlight.get(key);
+    const successful = payload.results.filter(item => item.ok && item.data)
+      .map(item => continuationPortfolioResults[item.key]).filter(Boolean);
     if (generation !== continuationScanGeneration) return;
     if (resyncRequest && successful.some(entry => entry.symbol === resyncRequest.symbol && entry.interval === resyncRequest.interval)) continuationResyncRequest = null;
     renderContinuationPortfolio();
@@ -5676,37 +5876,99 @@ async function pollContinuationPortfolio(manual = false){
   const generation = ++continuationLtpGeneration;
   const controller = new AbortController(); continuationLtpAbort = controller;
   const timeout = setTimeout(() => controller.abort(), Math.max(25000, entries.length * 25000));
-  $('continuationLtpState').textContent = `Fetching independent LTP quotes for ${entries.length} symbol(s)…`;
-  let refreshRows = [];
+  const fastPortfolioPipeline = !!$('continuationFastPaperPipeline')?.checked;
+  const runId = fastPortfolioPipeline ? `${Date.now()}-${Math.random().toString(36).slice(2)}` : null;
+  const processedKeys = new Set();
+  const processInFlight = new Map();
+  let refreshRows = [], successfulCount = 0, progressCursor = 0, progressBusy = false;
+  const applyQuoteResult = async quote => {
+    const current = continuationPortfolioEntry(quote.key);
+    if (!current) return;
+    if (!quote.ok || !quote.data) {
+      current.error = quote.error || 'No quote result for this symbol.';
+      renderContinuationPortfolio();
+      return;
+    }
+    current.data = quote.data;
+    current.data.continuation.applied_cfg = {
+      ...(quote.data.continuation?.applied_cfg || current.cfg || {}),
+      symbol:current.symbol, interval:current.interval };
+    current.error = null;
+    renderContinuationPortfolio();
+    const expiry = Date.parse(quote.data.in_process?.quote_expires_at || ''), source = Date.parse(quote.quote_time || '');
+    if (quote.monitor_stale === true || (Number.isFinite(expiry) && Number.isFinite(source) && source >= expiry))
+      refreshRows.push({symbol:current.symbol,interval:current.interval});
+    successfulCount++;
+    if (fastPortfolioPipeline && !processedKeys.has(current.key)) {
+      let pending = processInFlight.get(current.key);
+      if (!pending) {
+        pending = continuationPortfolioProcessJsonAndPaper([current]).then(() => {
+          processedKeys.add(current.key);
+        }).finally(() => processInFlight.delete(current.key));
+        processInFlight.set(current.key, pending);
+      }
+      await pending;
+    }
+  };
+  const drainLtpProgress = async () => {
+    if (!fastPortfolioPipeline || progressBusy) return;
+    progressBusy = true;
+    try {
+      const query = `?run_id=${encodeURIComponent(runId)}&after=${progressCursor}`;
+      const response = await fetch('/research/api/continuation/portfolio/ltp/progress' + query, {cache:'no-store'});
+      const progress = await response.json();
+      if (progress?.run_id !== runId) return;
+      const fresh = Array.isArray(progress.new_results) ? progress.new_results : [];
+      if (fresh.length) {
+        progressCursor = Number(progress.result_count) || progressCursor + fresh.length;
+        for (const quote of fresh) {
+          if (generation !== continuationLtpGeneration || (!manual && !$('continuationLtpPoll').checked)) return;
+          $('continuationLtpState').textContent = `Fast JSON → Paper · ${progressCursor}/${entries.length} quotes committed; now processing ${quote.symbol}`;
+          await applyQuoteResult(quote);
+        }
+      }
+    } catch(error) {
+      // The final portfolio response remains authoritative and applies any
+      // results that the progress poll could not obtain.
+    } finally { progressBusy = false; }
+  };
+  let progressTimer = null;
+  if (fastPortfolioPipeline) progressTimer = setInterval(drainLtpProgress, 400);
+  $('continuationLtpState').textContent = fastPortfolioPipeline
+    ? `Fast JSON → Paper on · streaming each committed quote for ${entries.length} symbol(s)…`
+    : `Fetching independent LTP quotes for ${entries.length} symbol(s)…`;
   try {
     const response = await fetch('/research/api/continuation/portfolio/ltp', {method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({keys:entries.map(entry => entry.key)}),signal:controller.signal});
+      body:JSON.stringify({keys:entries.map(entry => entry.key), ...(runId ? {client_run_id:runId} : {})}),signal:controller.signal});
     const payload = await response.json();
     if (generation !== continuationLtpGeneration || (!manual && !$('continuationLtpPoll').checked)) return;
     if (payload.busy) { $('continuationLtpState').textContent = 'Portfolio quote skipped while another scan/quote is active.'; return; }
     if (!payload.results) throw new Error(payload.error || 'Portfolio LTP failed');
+    stopProgress = true;
+    if (progressTimer) { clearInterval(progressTimer); progressTimer = null; }
+    while (progressBusy) await new Promise(resolve => setTimeout(resolve, 20));
+    if (fastPortfolioPipeline) await drainLtpProgress();
     const successful = [];
     for (const quote of payload.results) {
+      if (generation !== continuationLtpGeneration) return;
       const current = continuationPortfolioEntry(quote.key);
       if (!current) continue;
-      if (quote.ok && quote.data) {
-        current.data = quote.data; current.data.continuation.applied_cfg = {
-          ...(quote.data.continuation?.applied_cfg || current.cfg || {}),
-          symbol: current.symbol, interval: current.interval };
-        successful.push(current);
-        const expiry = Date.parse(quote.data.in_process?.quote_expires_at || ''), source = Date.parse(quote.quote_time || '');
-        if (quote.monitor_stale === true || (Number.isFinite(expiry) && Number.isFinite(source) && source >= expiry))
-          refreshRows.push({symbol:current.symbol,interval:current.interval});
-      } else current.error = quote.error || null;
+      await applyQuoteResult(quote);
+      if (quote.ok && quote.data) successful.push(current);
     }
-    await continuationPortfolioProcessJsonAndPaper(successful);
+    for (const pending of processInFlight.values()) await pending;
+    if (!fastPortfolioPipeline) await continuationPortfolioProcessJsonAndPaper(successful);
     if (generation !== continuationLtpGeneration) return;
     renderContinuationPortfolio();
-    $('continuationLtpState').textContent = `Portfolio LTP updated · ${successful.length}/${entries.length} symbol result(s) · ${new Date().toLocaleTimeString()}`;
+    $('continuationLtpState').textContent = fastPortfolioPipeline
+      ? `Fast portfolio LTP → JSON → Paper complete · ${successfulCount}/${entries.length} symbol result(s) · ${new Date().toLocaleTimeString()}`
+      : `Portfolio LTP updated · ${successfulCount}/${entries.length} symbol result(s) · ${new Date().toLocaleTimeString()}`;
   } catch(e) {
     if (generation !== continuationLtpGeneration) return;
     $('continuationLtpState').textContent = 'Portfolio LTP failed or timed out: ' + e.message;
   } finally {
+    stopProgress = true;
+    if (progressTimer) clearInterval(progressTimer);
     clearTimeout(timeout);
     if (generation === continuationLtpGeneration) { continuationLtpAbort = null; scheduleContinuationLtp(); }
   }
@@ -5808,5 +6070,4 @@ if (activeBatch) {
   })();
 }
 </script>
-
-{% endblock %} 
+{% endblock %}
