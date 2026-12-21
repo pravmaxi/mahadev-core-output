@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 import pandas as pd
 import pytz
-from flask import Blueprint, jsonify, request, render_template
+from flask import Blueprint, jsonify, request, render_template, current_app
 from research_data import download, download_batch, get_live_ltp, get_live_quote
 from indicators import list_all, get as get_indicator
 from indicators.common import candles_to_df, heikin_ashi, apply_fno_filter
@@ -34,6 +34,7 @@ CONTINUATION_ACTIVE_MANY = {}  # Portfolio API: independent key -> active contex
 # symbol and can take minutes, so the page polls this instead of showing a
 # spinner with no evidence of movement.
 CONTINUATION_PORTFOLIO_PROGRESS = {}
+CONTINUATION_PORTFOLIO_LTP_PROGRESS = {}
 SCANNER_JOBS = {}
 DATA_DIR = Path(__file__).resolve().parent / 'data' / 'research'
 DATA_DIR.mkdir(parents=True, exist_ok=True)
@@ -1587,6 +1588,57 @@ def api_continuation_paper_preview():
             return jsonify({'ok': False, 'error': 'Paper preview persistence failed; simulated state may have been saved. Retry the tick to recover the queue; IDs prevent duplicate fills. No broker action occurred.'}), 500
 
 
+def _invoke_internal_json_handler(handler, path, payload):
+    """Run an existing JSON API handler in-process with its normal locks/logic."""
+    with current_app.test_request_context(path, method="POST", json=payload):
+        result = handler()
+    status = 200
+    if isinstance(result, tuple):
+        response, status = result[0], result[1]
+    else:
+        response = result
+    if not hasattr(response, "get_json"):
+        raise TypeError("Combined preview handler returned an invalid response.")
+    return response.get_json(silent=True) or {}, int(status)
+
+
+@research_bp.route("/api/continuation/combined-preview-tick", methods=["POST"])
+def api_continuation_combined_preview_tick():
+    """Opt-in latency path: persist the preview queue, then consume it with the same quote.
+
+    This deliberately invokes the established handlers in order, preserving their
+    validation, locking, atomic writes, IDs and duplicate protection. It removes
+    browser/server round trips; it does not change signal or fill rules.
+    """
+    body = request.get_json(silent=True) or {}
+    preview_payload = body.get("preview")
+    paper_payload = body.get("paper")
+    if not isinstance(preview_payload, dict) or not isinstance(paper_payload, dict):
+        return jsonify({"ok": False, "error": "Combined preview requires preview and paper payloads."}), 400
+    if paper_payload.get("operation") != "tick":
+        return jsonify({"ok": False, "error": "Combined paper operation must be a tick."}), 400
+    try:
+        preview, preview_status = _invoke_internal_json_handler(
+            api_continuation_order_preview,
+            "/research/api/continuation/order-preview", preview_payload)
+        if preview_status >= 400 or not preview.get("ok"):
+            return jsonify({"ok": False, "stage": "preview", "error": preview.get("error", "Preview save failed.")}), preview_status
+        paper, paper_status = _invoke_internal_json_handler(
+            api_continuation_paper_preview,
+            "/research/api/continuation/paper-preview", paper_payload)
+        # Preview is durably saved before Paper runs. If Paper errors, preserve
+        # the queued message and return it as retryable; IDs prevent duplicate fills.
+        return jsonify({"ok": True, "preview": preview,
+                        "paper": {"ok": bool(paper.get("ok")),
+                                  "error": paper.get("error"),
+                                  "state": paper.get("state"),
+                                  "tick_timing": paper.get("tick_timing")},
+                        "paper_status": paper_status})
+    except Exception as exc:
+        print("⚠️ Combined JSON/Paper preview failed:", exc)
+        return jsonify({"ok": False, "error": "Combined preview failed; queued messages remain protected by their IDs. Retry using the standard path."}), 500
+
+
 @research_bp.route("/api/continuation/processed-orders", methods=["GET"])
 def api_continuation_processed_orders():
     """Read processed JSON-paper messages; these are not broker confirmations."""
@@ -1783,6 +1835,7 @@ def api_continuation_portfolio_run():
             "busy": True, "started": started, "requested": len(configs),
             "done": 0, "failed": 0, "current": None, "current_symbol": None,
             "resync": body.get("resync_persistent") is True,
+            "run_id": body.get("client_run_id"), "completed_results": [],
             "total_seconds": None, "last_seconds": None,
         })
     with CONTINUATION_FETCH_LOCK:
@@ -1815,6 +1868,7 @@ def api_continuation_portfolio_run():
                     "error": None if payload and payload.get("ok") else (payload or {}).get("error")}
             results.append(item)
             with CONTINUATION_STATE_LOCK:
+                CONTINUATION_PORTFOLIO_PROGRESS.setdefault("completed_results", []).append(copy.deepcopy(item))
                 CONTINUATION_PORTFOLIO_PROGRESS.update({
                     "done": position,
                     "failed": sum(1 for entry in results if not entry.get("ok")),
@@ -1836,8 +1890,18 @@ def api_continuation_portfolio_run():
 @research_bp.route("/api/continuation/portfolio/progress", methods=["GET"])
 def api_continuation_portfolio_progress():
     """Progress and timing for the running or most recent portfolio scan."""
+    after = request.args.get("after", "0")
+    try:
+        after_index = max(0, int(after))
+    except (TypeError, ValueError):
+        after_index = 0
+    requested_run_id = request.args.get("run_id")
     with CONTINUATION_STATE_LOCK:
         payload = dict(CONTINUATION_PORTFOLIO_PROGRESS)
+        completed_results = list(payload.pop("completed_results", []))
+    payload["result_count"] = len(completed_results)
+    payload["new_results"] = (completed_results[after_index:]
+                               if requested_run_id and requested_run_id == payload.get("run_id") else [])
     if payload.get("finished"):
         payload["finished_at"] = datetime.fromtimestamp(
             payload["finished"], tz=timezone.utc).isoformat()
@@ -1851,55 +1915,98 @@ def api_continuation_portfolio_progress():
 
 @research_bp.route("/api/continuation/portfolio/ltp", methods=["POST"])
 def api_continuation_portfolio_ltp():
-    """Fetch and commit one independent quote for every requested active context."""
+    """Fetch and commit independent quotes; optionally publish each completion for fast consumers."""
     if not CONTINUATION_FETCH_LOCK.acquire(blocking=False):
         return jsonify({"ok": False, "busy": True})
     try:
         body = request.get_json(silent=True) or {}
         requested = set(body.get("keys") or [])
+        run_id = body.get("client_run_id")
+        if not isinstance(run_id, str) or not run_id or len(run_id) > 200:
+            run_id = None
+        started = time.time()
         with CONTINUATION_STATE_LOCK:
             epoch = CONTINUATION_STOP_EPOCH
             active_items = [copy.deepcopy(active) for key, active in CONTINUATION_ACTIVE_MANY.items()
                             if not requested or key in requested]
+            if run_id:
+                CONTINUATION_PORTFOLIO_LTP_PROGRESS.clear()
+                CONTINUATION_PORTFOLIO_LTP_PROGRESS.update({
+                    "run_id": run_id, "busy": True, "started": started,
+                    "requested": len(active_items), "done": 0, "completed_results": [],
+                })
         results = []
+        def publish(item):
+            results.append(item)
+            if run_id:
+                with CONTINUATION_STATE_LOCK:
+                    progress = CONTINUATION_PORTFOLIO_LTP_PROGRESS
+                    if progress.get("run_id") == run_id:
+                        progress.setdefault("completed_results", []).append(copy.deepcopy(item))
+                        progress["done"] = len(progress["completed_results"])
+                        progress["elapsed"] = round(time.time() - started, 2)
         for active in active_items:
             key = active["key"]
             if active.get("epoch") != epoch:
+                publish({"key": key, "symbol": active["symbol"], "interval": active.get("interval"),
+                         "ok": False, "stopped": True, "error": "Stopped before this quote was fetched."})
                 continue
             requirements = CONTINUATION_ENGINE.quote_requirements(key)
             if not requirements:
                 with CONTINUATION_STATE_LOCK:
                     _clear_continuation_active(active)
-                results.append({"key": key, "symbol": active["symbol"],
-                                "interval": active.get("interval"), "ok": False,
-                                "error": "No persisted full-scan state; run this symbol first."})
+                publish({"key": key, "symbol": active["symbol"],
+                         "interval": active.get("interval"), "ok": False,
+                         "error": "No persisted full-scan state; run this symbol first."})
                 continue
             quote = _continuation_quote(requirements["symbol"], requirements.get("volume_start"))
             with CONTINUATION_STATE_LOCK:
                 if not _continuation_active_matches(active):
-                    results.append({"key": key, "symbol": active["symbol"],
-                                    "interval": active.get("interval"), "ok": True,
-                                    **quote, "processed": False, "changed": False,
-                                    "stopped": True, "reason": "stopped"})
-                    continue
-                try:
-                    outcome = CONTINUATION_ENGINE.tick(key, quote)
-                    results.append({"key": key, "symbol": active["symbol"],
-                                    "interval": active.get("interval"), "ok": True,
-                                    **quote, **outcome})
-                except ContinuationPersistenceError as exc:
-                    _clear_continuation_active(active)
-                    results.append({"key": key, "symbol": active["symbol"],
-                                    "interval": active.get("interval"), "ok": False,
-                                    **quote, "error": str(exc), "persistence_error": True})
-                except ContinuationError as exc:
-                    results.append({"key": key, "symbol": active["symbol"],
-                                    "interval": active.get("interval"), "ok": False,
-                                    **quote, "error": str(exc)})
+                    item = {"key": key, "symbol": active["symbol"], "interval": active.get("interval"),
+                            "ok": True, **quote, "processed": False, "changed": False,
+                            "stopped": True, "reason": "stopped"}
+                else:
+                    try:
+                        outcome = CONTINUATION_ENGINE.tick(key, quote)
+                        item = {"key": key, "symbol": active["symbol"], "interval": active.get("interval"),
+                                "ok": True, **quote, **outcome}
+                    except ContinuationPersistenceError as exc:
+                        _clear_continuation_active(active)
+                        item = {"key": key, "symbol": active["symbol"], "interval": active.get("interval"),
+                                "ok": False, **quote, "error": str(exc), "persistence_error": True}
+                    except ContinuationError as exc:
+                        item = {"key": key, "symbol": active["symbol"], "interval": active.get("interval"),
+                                "ok": False, **quote, "error": str(exc)}
+            publish(item)
+        if run_id:
+            with CONTINUATION_STATE_LOCK:
+                progress = CONTINUATION_PORTFOLIO_LTP_PROGRESS
+                if progress.get("run_id") == run_id:
+                    progress.update({"busy": False, "finished": time.time(),
+                                     "elapsed": round(time.time() - started, 2)})
         return jsonify({"ok": True, "results": results,
-                        "stopped": not CONTINUATION_ACTIVE_MANY and not results})
+                        "stopped": not CONTINUATION_ACTIVE_MANY and not results,
+                        "client_run_id": run_id})
     finally:
         CONTINUATION_FETCH_LOCK.release()
+
+
+@research_bp.route("/api/continuation/portfolio/ltp/progress", methods=["GET"])
+def api_continuation_portfolio_ltp_progress():
+    """Return only newly completed LTP quote/ledger results for a fast Paper consumer."""
+    run_id = request.args.get("run_id")
+    try:
+        after = max(0, int(request.args.get("after", "0")))
+    except (TypeError, ValueError):
+        after = 0
+    with CONTINUATION_STATE_LOCK:
+        progress = dict(CONTINUATION_PORTFOLIO_LTP_PROGRESS)
+        items = list(progress.pop("completed_results", []))
+    progress["result_count"] = len(items)
+    progress["new_results"] = items[after:] if run_id and run_id == progress.get("run_id") else []
+    response = jsonify(progress)
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 @research_bp.route("/api/continuation/in-process/write-sheet", methods=["POST"])

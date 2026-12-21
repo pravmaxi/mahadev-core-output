@@ -202,7 +202,7 @@ def detect_wt_events(df, params, buffer_pts, max_wait=20, pending_rule="every"):
                     events.append({
                         "valid_i": p["valid_i"], "trigger_i": i,
                         "direction": direction,
-                        "trigger_level": round(p["level"], 4),
+                        "trigger_level": p["level"],
                         "buffer": buffer_pts,
                         "perfect": p["perfect"], "source": "wt",
                         "cross": p["cross"], "wt_val": p["wt_val"],
@@ -239,7 +239,7 @@ def detect_wt_events(df, params, buffer_pts, max_wait=20, pending_rule="every"):
                 events.append({
                     "valid_i": i, "trigger_i": k,
                     "direction": direction,
-                    "trigger_level": round(level, 4),
+                    "trigger_level": level,
                     "buffer": buffer_pts,
                     "perfect": perfect, "source": "wt", "cross": c,
                     "wt_val": wt_val,
@@ -268,7 +268,7 @@ def detect_ce_events(df, params, buffer_pts, max_wait=20):
                 events.append({
                     "valid_i": i, "trigger_i": k,
                     "direction": direction,
-                    "trigger_level": round(trigger_level, 4),
+                    "trigger_level": trigger_level,
                     "buffer": buffer_pts,
                     "perfect": perfect, "source": "ce", "cross": "CE flip",
                     "wt_val": None,
@@ -307,7 +307,7 @@ def _detect_st_stream(df, res, sup, buffer_pts, mode, role):
             "rs": round(rs, 4) if rs is not None else None,
             "valid_i": valid_i, "trigger_i": trigger_i,
             "direction": direction,
-            "trigger_level": round(level, 4),
+            "trigger_level": level,
             "buffer": (buffer_pts if buf is None else buf),
             "perfect": perfect, "source": "st",
             "cross": "ST Break", "wt_val": None, "role": role,
@@ -478,14 +478,25 @@ def _apply_filters(events, df, htf_df, C, volume_series=None):
 # SIMULATORS
 # =========================================================================
 
+def _price_out(value):
+    """Keep sub-100 prices at forex-capable precision for displayed history."""
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return value
+    if not math.isfinite(number):
+        return value
+    return round(number, 6) if abs(number) < 100 else round(number, 2)
+
+
 def _mk_trade(df, entry_i, exit_i, entry_px, exit_px, side_sign,
               source, perfect, pnl, notional, reason, extra=None):
     t = {
         "entry_i": entry_i, "exit_i": exit_i,
         "entry_t": str(df.index[entry_i]),
         "exit_t":  str(df.index[exit_i]),
-        "entry_px": round(entry_px, 2),
-        "exit_px":  round(exit_px, 2),
+        "entry_px": _price_out(entry_px),
+        "exit_px":  _price_out(exit_px),
         "side": "long" if side_sign > 0 else "short",
         "key": source,
         "pnl": round(pnl, 2),
@@ -507,7 +518,7 @@ def _simple_trade_extra(entry, qty, pending):
         "pending_after": round(pending, 2),
         "entries_detail": [{
             "t": entry["entry_t"],
-            "px": round(entry["price"], 2),
+            "px": _price_out(entry["price"]),
             "qty": int(qty),
         }],
         "signal_id": entry.get("signal_id"),
@@ -738,12 +749,12 @@ def _simulate_same_side(df, events_by_bar, n, C):
             df, entries[0]["bar_i"], i, ep, fill, sign_total,
             entries[0]["source"], entries[0]["perfect"],
             net, total_cost, reason,
-            extra={"levels": len(entries), "avg_entry": round(ep, 2),
+            extra={"levels": len(entries), "avg_entry": _price_out(ep),
                    "total_qty": qty,
                    "wt_val": entries[0].get("wt_val"),
                    "pending_after": round(pending, 2),
                    "entries_detail": [{"t": str(df.index[e["bar_i"]]),
-                                       "px": round(e["price"], 2),
+                                       "px": _price_out(e["price"]),
                                        "qty": e["qty"]} for e in entries]},
         ))
         entries = []; total_qty = 0.0; total_cost = 0.0; level = 0
@@ -838,8 +849,8 @@ def _simulate_alternate(df, events_by_bar, n, C):
         cycle_legs.append({
             "bar_in": p["bar_i"], "bar_out": i,
             "t_in": str(df.index[p["bar_i"]]), "t_out": str(df.index[i]),
-            "px_in": round(p["price"], 2), "px_out": round(fill, 2),
-            "qty": qty, "sign": p["sign"],
+            "px_in": _price_out(p["price"]), "px_out": _price_out(fill),
+            "px_in_exact": p["price"], "qty": qty, "sign": p["sign"],
             "leg_pnl": round(leg_pnl, 2), "level": p["level"] + 1,
             "reason": reason,
             "source": p.get("source", ""), "perfect": p.get("perfect", ""),
@@ -855,7 +866,7 @@ def _simulate_alternate(df, events_by_bar, n, C):
             return
         first = cycle_legs[0]; last = cycle_legs[-1]
         total_pnl = sum(l["leg_pnl"] for l in cycle_legs)
-        total_notional = sum(l["qty"] * l["px_in"] for l in cycle_legs)
+        total_notional = sum(l["qty"] * l["px_in_exact"] for l in cycle_legs)
         pending = _update_pending(C, pending, total_pnl)
         trades.append({
             "entry_i":  first["bar_in"], "exit_i": last["bar_out"],
@@ -1016,7 +1027,7 @@ def _continuation_pending_book(df, params, buffer_pts, max_wait, pending_rule, c
         raw_level = float(vc["High"] if direction == "buy" else vc["Low"])
         return {
             "dir": direction,
-            "level": round(raw_level, 4),
+            "level": raw_level,
             "_raw_level": raw_level,
             "valid_i": i,
             "valid_t": str(df.index[i]),
