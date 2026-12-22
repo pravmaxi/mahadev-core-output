@@ -1259,16 +1259,21 @@ def run(symbol, interval="1h", period="6mo", df_override=None,
         include_in_process=False,
         **_ignored):
 
-    t0 = time.time()
+    t0 = time.perf_counter()
+    data_fetch_ms = 0
     indicators = indicators or {"wt": True, "ce": False}
     params = params or {}
 
     if df_override is not None:
         df = df_override.copy()
     else:
+        fetch_started = time.perf_counter()
         rows = download(symbol, interval, period)
+        data_fetch_ms = int((time.perf_counter() - fetch_started) * 1000)
         if not rows or len(rows) < 40:
-            return {"ok": False, "error": f"not enough data for {symbol}"}
+            return {"ok": False, "error": f"not enough data for {symbol}",
+                    "timing": {"history_fetch_ms": data_fetch_ms,
+                               "total_ms": int((time.perf_counter() - t0) * 1000)}}
 
         df = candles_to_df(rows)
         df = _to_ist(df)
@@ -1496,7 +1501,12 @@ def run(symbol, interval="1h", period="6mo", df_override=None,
             "max_win": round(max_win, 2),
             "max_loss": round(max_loss, 2),
         },
-        "ms": int((time.time() - t0) * 1000),
+        "ms": int((time.perf_counter() - t0) * 1000),
+        "timing": {
+            "history_fetch_ms": data_fetch_ms,
+            "calculation_ms": max(0, int((time.perf_counter() - t0) * 1000) - data_fetch_ms),
+            "total_ms": int((time.perf_counter() - t0) * 1000),
+        },
     }
 
 
