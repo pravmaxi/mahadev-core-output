@@ -1325,7 +1325,11 @@ def run(symbol, interval="1h", period="6mo", df_override=None,
                 "diagnostic": {"symbol": symbol, "interval": interval, "requested_period": period,
                                "bars": n, "from": str(df.index[0]), "to": str(df.index[-1])}}
     events = combine_events(wt_evts, ce_evts, st_evts, logic, match_window)
-    if not events:
+    # In Continuation, valid candle history with zero historical trigger events
+    # is still a successful monitor refresh: it needs the fresh quote even when
+    # the Backtest trade list is empty. Keep the ordinary Backtest page's prior
+    # no-events response unchanged.
+    if not events and not include_in_process:
         return {"ok": False, "error": "no triggered events found in returned candles; no new result was produced",
                 "diagnostic": {"symbol": symbol, "interval": interval, "requested_period": period,
                                "bars": n, "from": str(df.index[0]), "to": str(df.index[-1]),
@@ -1391,7 +1395,7 @@ def run(symbol, interval="1h", period="6mo", df_override=None,
         if not e["filtered"]:
             tradable_by_bar.setdefault(e["trigger_i"], []).append(e)
 
-    if not tradable_by_bar:
+    if events and not tradable_by_bar:
         return {"ok": False,
                 "error": "all signals filtered out — loosen filters or disable them",
                 "events": [{"valid_i": e["valid_i"], "trigger_i": e["trigger_i"],

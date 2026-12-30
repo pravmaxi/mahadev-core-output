@@ -1823,16 +1823,19 @@ def api_continuation_portfolio_run():
             "run_id": body.get("client_run_id"), "completed_results": [],
             "total_seconds": None, "last_seconds": None,
         })
-    with CONTINUATION_FETCH_LOCK:
+    with CONTINUATION_STATE_LOCK:
+        start_epoch = CONTINUATION_STOP_EPOCH
+    for position, cfg in enumerate(configs, start=1):
         with CONTINUATION_STATE_LOCK:
-            start_epoch = CONTINUATION_STOP_EPOCH
-        for position, cfg in enumerate(configs, start=1):
-            with CONTINUATION_STATE_LOCK:
-                CONTINUATION_PORTFOLIO_PROGRESS.update({
-                    "current": position, "current_symbol": cfg["symbol"],
-                    "current_interval": cfg["interval"], "elapsed": time.time() - started,
-                })
-            key = context_key(cfg)
+            CONTINUATION_PORTFOLIO_PROGRESS.update({
+                "current": position, "current_symbol": cfg["symbol"],
+                "current_interval": cfg["interval"], "elapsed": time.time() - started,
+            })
+        key = context_key(cfg)
+        # Hold the shared quote/ledger lock for one exact symbol only. When the
+        # opt-in browser setting is enabled, LTP requests can safely acquire the
+        # lock in the gaps between symbols; they cannot interrupt a backtest run.
+        with CONTINUATION_FETCH_LOCK:
             with CONTINUATION_STATE_LOCK:
                 if start_epoch != CONTINUATION_STOP_EPOCH:
                     item = {"key": key, "symbol": cfg["symbol"],
@@ -1852,25 +1855,25 @@ def api_continuation_portfolio_run():
                                               fno_list_preloaded=fno_list_preloaded)
             symbol_elapsed_ms = int((time.perf_counter() - symbol_started) * 1000)
             payload = response.get_json()
-            item = {"key": key, "symbol": cfg["symbol"], "interval": cfg["interval"],
-                    "ok": bool(payload and payload.get("ok")), "data": payload,
-                    "stopped": bool(payload and payload.get("stopped")),
-                    "error": None if payload and payload.get("ok") else (payload or {}).get("error")}
-            timing = ((payload or {}).get("continuation") or {}).get("timing") or {}
-            print("[Continuation scan timing] %s %s: symbol_wall=%sms history=%sms strategy=%sms quote=%sms reconcile_commit=%sms tick_commit=%sms ledger_total=%sms snapshot=%sms total=%sms" % (
-                cfg["symbol"], cfg["interval"], symbol_elapsed_ms,
-                timing.get("history_fetch_ms", "?"), timing.get("strategy_compute_ms", "?"),
-                timing.get("quote_ms", "?"), timing.get("reconcile_commit_ms", "?"),
-                timing.get("tick_commit_ms", "?"), timing.get("ledger_reconcile_tick_ms", "?"),
-                timing.get("snapshot_ms", "?"), timing.get("total_symbol_ms", "?")))
-            results.append(item)
-            with CONTINUATION_STATE_LOCK:
-                CONTINUATION_PORTFOLIO_PROGRESS.setdefault("completed_results", []).append(copy.deepcopy(item))
-                CONTINUATION_PORTFOLIO_PROGRESS.update({
-                    "done": position,
-                    "failed": sum(1 for entry in results if not entry.get("ok")),
-                    "elapsed": time.time() - started,
-                })
+        item = {"key": key, "symbol": cfg["symbol"], "interval": cfg["interval"],
+                "ok": bool(payload and payload.get("ok")), "data": payload,
+                "stopped": bool(payload and payload.get("stopped")),
+                "error": None if payload and payload.get("ok") else (payload or {}).get("error")}
+        timing = ((payload or {}).get("continuation") or {}).get("timing") or {}
+        print("[Continuation scan timing] %s %s: symbol_wall=%sms history=%sms strategy=%sms quote=%sms reconcile_commit=%sms tick_commit=%sms ledger_total=%sms snapshot=%sms total=%sms" % (
+            cfg["symbol"], cfg["interval"], symbol_elapsed_ms,
+            timing.get("history_fetch_ms", "?"), timing.get("strategy_compute_ms", "?"),
+            timing.get("quote_ms", "?"), timing.get("reconcile_commit_ms", "?"),
+            timing.get("tick_commit_ms", "?"), timing.get("ledger_reconcile_tick_ms", "?"),
+            timing.get("snapshot_ms", "?"), timing.get("total_symbol_ms", "?")))
+        results.append(item)
+        with CONTINUATION_STATE_LOCK:
+            CONTINUATION_PORTFOLIO_PROGRESS.setdefault("completed_results", []).append(copy.deepcopy(item))
+            CONTINUATION_PORTFOLIO_PROGRESS.update({
+                "done": position,
+                "failed": sum(1 for entry in results if not entry.get("ok")),
+                "elapsed": time.time() - started,
+            })
     finished = time.time()
     seconds = round(finished - started, 2)
     with CONTINUATION_STATE_LOCK:
