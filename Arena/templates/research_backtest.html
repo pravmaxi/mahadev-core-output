@@ -18,13 +18,14 @@
   <label>Full scan interval <select id="continuationInterval" class="inp"><option value="15">15 sec</option><option value="30">30 sec</option><option value="60">1 min</option><option value="240" selected>4 min</option><option value="300">5 min</option><option value="900">15 min</option></select></label>
   <label style="margin-left:8px"><input type="checkbox" id="continuationLtpPoll"> LTP poll</label>
   <label>every <select id="continuationLtpInterval" class="inp"><option value="5">5 sec</option><option value="10">10 sec</option><option value="15" selected>15 sec</option><option value="30">30 sec</option><option value="60">60 sec</option><option value="120">2 min</option></select></label>
+  <label title="When enabled, poll only symbol/timeframe rows whose current full-scan result is already committed. The symbol currently being scanned is skipped; each result is applied to its own ledger, JSON and Paper preview."><input type="checkbox" id="continuationLtpDuringScan"> Allow LTP during scan</label>
   <button type="button" id="continuationFetchLtp" class="pillBtn" style="padding:2px 7px;font-size:11px" title="Fetch fresh independent Yahoo quotes for every active symbol">↻ Fetch LTP</button>
   <span id="continuationStatus">Off. Press Scan now, enable continuous recalculation, or enable LTP polling.</span>
   <div id="continuationLtpState" style="margin-top:5px;color:var(--muted)">LTP poll off.</div>
-  <div id="continuationPollingNotice" style="margin-top:5px;color:var(--muted)">Full scans pause LTP polling. An enabled poll resumes when the full scan completes. Yahoo/network delay and rate limits apply; background tabs can delay polling.</div>
+  <div id="continuationPollingNotice" style="margin-top:5px;color:var(--muted)">By default, full scans pause LTP polling. Enable “Allow LTP during scan” to poll only symbol/timeframe rows whose scan result is already committed; the symbol currently scanning is skipped. Each quote is matched by its exact ledger key and processed through that symbol’s Trades → JSON → Paper path. Yahoo/network delay and rate limits apply; background tabs can delay polling.</div>
   <div style="margin-top:6px"><b>Last successful scan (device time):</b> <span id="continuationLastScan">—</span>
     <span id="continuationSchedule">· <b>took:</b> —</span> · <b>Quote:</b> <span id="continuationQuoteStatus">Not checked yet</span>
-    <details class="infoHelp"><summary class="infoIcon" aria-label="About scanning and LTP polling">i</summary><div class="infoHelpBody"><p>After a successful Simple + WaveTrend scan, LTP polling is independent of continuous recalculation and runs whenever its checkbox is on and the full scan is idle. During a full scan, LTP polling waits until the scan completes. The selected interval is the delay between polls while the scan is idle. Turn continuous recalculation off to stop timer-driven scans; LTP-only mode still requests a required closed-bar refresh when a quote reaches a newer strategy bar, because new WT crosses require new candles; existing signal levels remain actionable while that refresh runs. Fresh valid quotes, including the scan's own quote, are processing ticks. Stale, unknown-time, unavailable and out-of-order quotes do not change the ledger; exact duplicates do not repeat fills. Stop aborts both browser workflows and invalidates in-flight server commits. Polling runs in this browser tab only; background tabs may be delayed. Open P&amp;L remains an estimate, not a live fill.</p><p>LTP polling now offers 5 and 10 seconds; full scans offer 15 and 30 seconds. A committed Trades change is sent to JSON and then Paper Preview in that same LTP processing cycle. For lower simulation delay, start with 5-second LTP polling and continuous recalculation off; short scan intervals can’t interrupt an active scan; LTP polling waits until the full scan is complete. Faster requests cannot force Yahoo to provide a newer quote or guarantee equal Trades/Paper fills.</p></div></details>
+    <details class="infoHelp"><summary class="infoIcon" aria-label="About scanning and LTP polling">i</summary><div class="infoHelpBody"><p>After a successful Simple + WaveTrend scan, LTP polling is independent of continuous recalculation and runs whenever its checkbox is on and the full scan is idle. During a full scan, LTP polling waits until completion unless “Allow LTP during scan” is enabled; then only already-completed symbol+TF ledgers are polled, never the symbol currently in backtest. The selected interval is the delay between polls. Turn continuous recalculation off to stop timer-driven scans; LTP-only mode still requests a required closed-bar refresh when a quote reaches a newer strategy bar, because new WT crosses require new candles; existing signal levels remain actionable while that refresh runs. Fresh valid quotes, including the scan's own quote, are processing ticks. Stale, unknown-time, unavailable and out-of-order quotes do not change the ledger; exact duplicates do not repeat fills. Stop aborts both browser workflows and invalidates in-flight server commits. Polling runs in this browser tab only; background tabs may be delayed. Open P&amp;L remains an estimate, not a live fill.</p><p>LTP polling now offers 5 and 10 seconds; full scans offer 15 and 30 seconds. A committed Trades change is sent to JSON and then Paper Preview in that same LTP processing cycle. For lower simulation delay, start with 5-second LTP polling and continuous recalculation off; short scan intervals can’t interrupt an active symbol backtest; the opt-in LTP-during-scan setting works only between symbol backtests. Faster requests cannot force Yahoo to provide a newer quote or guarantee equal Trades/Paper fills.</p></div></details>
   </div>
 </div>
 {% else %}<h1>Backtest</h1>
@@ -920,6 +921,7 @@ const BT_STATE_KEY  = CONTINUATION ? 'continuation_state_v1' : 'backtest_page_st
 const BT_RESULT_KEY = CONTINUATION ? 'continuation_result_v1' : 'backtest_result_v1';
 const CONTINUATION_APPLIED_KEY = 'continuation_applied_config_v1';
 const CONTINUATION_RESET_HOLD_KEY = 'continuation_reset_hold_v1';
+const CONTINUATION_LTP_DURING_SCAN_KEY = 'continuation_ltp_during_scan_v1';
 const CONTINUATION_RESET_ALL_KEY = '__ALL_CONTEXTS__';
 const CONTINUATION_PAPER_PREVIEW_OPT_OUT_KEY = 'continuation_paper_preview_opt_out_v1';
 let continuationBooting = CONTINUATION;
@@ -2797,8 +2799,12 @@ function continuationInProcessSignalDisplay(data, cfg, q, signals, openPositions
     simpleStatus = 'Same-side position open · waiting for exit';
   } else if (sign && validQuote && Number.isFinite(threshold) && threshold > 0) {
     const dir = sign > 0 ? 'BUY' : 'SELL';
-    const alreadyTriggeredMarket = cfg.allow_already_triggered && validLimit && level > 0 &&
-      Math.abs(Number(quote) - level) / level * 100 <= limitValue + 1e-9;
+    // Max-difference MARKET entry is only for an already-triggered historical
+    // breakout. A still-pending signal near its level must remain a STOP-LIMIT
+    // candidate until LTP actually crosses the trigger; labeling it MARKET here
+    // falsely promised an entry the ledger intentionally would not take.
+    const alreadyTriggeredMarket = q.kind === 'historical_break' && cfg.allow_already_triggered &&
+      validLimit && level > 0 && Math.abs(Number(quote) - level) / level * 100 <= limitValue + 1e-9;
     if (!crossed && q.kind === 'pending') {
       simpleOrder = `${dir} STOP-LIMIT · trigger ${sign > 0 ? '>' : '<'} ${threshold.toFixed(4)} · limit not set`;
     } else if (alreadyTriggeredMarket) {
@@ -3611,10 +3617,11 @@ function haltContinuationBrowserWorkflows(message){
   pauseContinuationLtp('LTP poll stopped; in-flight results will be discarded.');
   clearTimeout(continuationTimer);
   clearInterval(continuationCountdown);
-  $('continuationAuto').checked = false;
-  $('continuationLtpPoll').checked = false;
+  // Stop pauses execution but preserves the user's enabled preferences. The
+  // timer/requests are cancelled above; they will not resume until the user
+  // starts a new scan or explicitly changes the workflow settings.
   setContinuationState('STOPPED', '#8b949e');
-  $('continuationStatus').textContent = message || 'Stopped. New polls are blocked and any in-flight scan/quote result will be discarded.';
+  $('continuationStatus').textContent = message || 'Stopped. Enabled scan/LTP preferences are retained; in-flight results are discarded. Press Scan now to resume.';
   saveBtState();
 }
 function stopContinuation(){
@@ -3622,9 +3629,9 @@ function stopContinuation(){
   fetch('/research/api/continuation/stop', {
     method:'POST', headers:{'Content-Type':'application/json'}, body:'{}', keepalive:true,
   }).then(r => r.json()).then(d => {
-    if (!$('continuationAuto').checked && !$('continuationLtpPoll').checked) $('continuationStatus').textContent = `Stopped on server (epoch ${d.epoch ?? '—'}). Open simulated positions are retained; no further LTP state changes are allowed.`;
+    $('continuationStatus').textContent = `Stopped on server (epoch ${d.epoch ?? '—'}). Enabled scan/LTP preferences are retained; no further LTP state changes occur until resumed. Open simulated positions are retained.`;
   }).catch(e => {
-    if (!$('continuationAuto').checked && !$('continuationLtpPoll').checked) $('continuationStatus').textContent = 'Browser polling stopped, but server Stop could not be confirmed: ' + e.message;
+    $('continuationStatus').textContent = 'Browser workflows stopped, but server Stop could not be confirmed: ' + e.message;
   });
 }
 function scheduleContinuation(){
@@ -3684,7 +3691,19 @@ function scheduleContinuationLtp(){
     $('continuationLtpState').textContent = 'Reset hold: LTP preference is enabled but no poll runs until Scan now.';
     return;
   }
-  if ($('run').disabled) { $('continuationLtpState').textContent = 'Full scan running; LTP polling resumes after the scan completes.'; return; }
+  if ($('run').disabled) {
+    if (!$('continuationLtpDuringScan').checked) {
+      $('continuationLtpState').textContent = 'Full scan running; LTP polling resumes after the scan completes.';
+      return;
+    }
+    if (!continuationIncrementalProcessedKeys.size) {
+      $('continuationLtpState').textContent = 'LTP during scan enabled; waiting for the first symbol scan to commit.';
+    } else {
+      $('continuationLtpState').textContent = `LTP during scan enabled · polling only ${continuationIncrementalProcessedKeys.size} completed symbol(s); current symbol is excluded.`;
+    }
+    continuationLtpTimer = setTimeout(pollContinuationLtp, seconds * 1000);
+    return;
+  }
   if (!continuationApplied || !continuationPortfolioEntries().some(entry => entry.data)) {
     $('continuationLtpState').textContent = 'LTP poll waiting for a successful portfolio scan with applied settings.';
     return;
@@ -3840,6 +3859,11 @@ async function pollContinuationLtp(manual = false){
   }
 }
 if (CONTINUATION) {
+  try { $('continuationLtpDuringScan').checked = localStorage.getItem(CONTINUATION_LTP_DURING_SCAN_KEY) === 'true'; } catch(e){}
+  $('continuationLtpDuringScan').addEventListener('change', () => {
+    try { localStorage.setItem(CONTINUATION_LTP_DURING_SCAN_KEY, String($('continuationLtpDuringScan').checked)); } catch(e){}
+    scheduleContinuationLtp();
+  });
   $('continuationFetchLtp').addEventListener('click', () => pollContinuationLtp(true));
   $('continuationLtpPoll').addEventListener('change', () => {
     pauseContinuationLtp('LTP poll changed.');
@@ -3876,7 +3900,14 @@ if (CONTINUATION) {
     if (document.visibilityState !== 'visible' || !$('continuationLtpPoll').checked ||
         continuationResetHeld(continuationApplied)) return;
     if ($('run').disabled) {
-      $('continuationLtpState').textContent = 'Tab visible; LTP polling resumes after the active full scan.';
+      if ($('continuationLtpDuringScan').checked) {
+        $('continuationLtpState').textContent = continuationIncrementalProcessedKeys.size
+          ? `Tab visible; LTP during scan is enabled for ${continuationIncrementalProcessedKeys.size} completed symbol(s); the active symbol is skipped.`
+          : 'Tab visible; LTP during scan is enabled and waiting for the first completed symbol.';
+        scheduleContinuationLtp();
+      } else {
+        $('continuationLtpState').textContent = 'Tab visible; LTP polling resumes after the active full scan.';
+      }
       return;
     }
     if (continuationLtpAbort) {
@@ -5391,7 +5422,9 @@ function renderContinuationPortfolioInProcess(entries){
       const tr = document.createElement('tr');
       const display = continuationInProcessSignalDisplay(data, entry.cfg || {}, signal, signals, openTrades);
       const replacementNote = entry.replacementNotices?.[signal.signal_id];
-      const statusText = replacementNote ? `${display.simpleStatus} · ${replacementNote}` : display.simpleStatus;
+      const statusText = [display.simpleStatus, replacementNote,
+        entry.last_scan_error ? `Latest scan failed; keeping previous symbol data: ${entry.last_scan_error}` : '']
+        .filter(Boolean).join(' · ');
       const values = [entry.symbol,entry.interval,String(signal.dir || '').toUpperCase(),signal.level,
         formatInProcessValidTime(signal.valid_t),display.validQuote ? Number(display.quote) : '—',
         display.simpleOrder,statusText];
@@ -5400,8 +5433,12 @@ function renderContinuationPortfolioInProcess(entries){
     }
     if (!signals.length) {
       const tr = document.createElement('tr');
+      const noSignalStatus = entry.error ||
+        (monitor.status === 'ok' ? 'Monitor OK · no active valid candle or trigger signal' :
+          monitor.reason || monitor.status || (entry.data ? 'Waiting for a strategy signal' : 'Not initialized · run Scan now'));
       const values = [entry.symbol, entry.interval, '—', '—', '—', quote ?? '—', 'No pending order',
-        entry.error || monitor.status || (entry.data ? 'Waiting for a strategy signal' : 'Not initialized · run Scan now')];
+        entry.last_scan_error && entry.data
+          ? `Latest scan failed; retaining previous data: ${entry.last_scan_error}` : noSignalStatus];
       for (const value of values) { const td = document.createElement('td'); td.textContent = String(value); tr.appendChild(td); }
       body.appendChild(tr);
     }
@@ -5503,25 +5540,37 @@ function continuationPortfolioPayload(rows, shared){
   return body;
 }
 async function continuationPortfolioProcessJsonAndPaper(entries, options = {}){
-  const quotes = {}; let first = null, needsBatchTick = false;
+  const quotes = {}; let first = null, needsBatchTick = false, lastEntry = null, jsonResult = null;
   const resetEveryBaseline = previewTradeBaselineReset;
   for (const entry of entries) {
     if (!entry.data) continue;
     const c = entry.data.continuation || {};
     if (!first) first = c;
+    lastEntry = entry;
     const changeKnown = options.changedByKey && Object.prototype.hasOwnProperty.call(options.changedByKey, entry.key);
     const tradeChanged = !changeKnown || options.changedByKey[entry.key] === true;
-    if (tradeChanged) {
-      if (resetEveryBaseline) previewTradeBaselineReset = true;
-      await saveOrderPreview(entry.data, entry.cfg, false);
-    }
-    // Paper still gets fresh same-symbol quotes to manage its own open positions.
+    if (tradeChanged && resetEveryBaseline) previewTradeBaselineReset = true;
+    // Always reconcile this symbol's current trade snapshot with the JSON
+    // preview baseline. Do not trust the server's changed hint as a gate: a
+    // newly committed LTP entry must be handed off even if that hint is absent
+    // or false. The preview endpoint deduplicates messages by stable identity.
+    jsonResult = await saveOrderPreview(entry.data, entry.cfg, false);
     quotes[entry.symbol] = {ltp:c.ltp, ltp_status:c.ltp_status, quote_time:c.quote_time || null,
       quote_received_at:c.quote_received_at || null};
     needsBatchTick = true;
   }
-  if (needsBatchTick && Object.keys(quotes).length) await paperPreviewTick(first?.ltp_symbol || entries[0]?.symbol,
-    first?.ltp, first || {}, quotes);
+  let paperResult = null;
+  if (needsBatchTick && Object.keys(quotes).length) {
+    paperResult = await paperPreviewTick(first?.ltp_symbol || entries[0]?.symbol,
+      first?.ltp, first || {}, quotes);
+    const symbol = lastEntry?.symbol || entries[0]?.symbol || 'symbol';
+    const jsonStatus = jsonResult && jsonResult.ok ? `JSON preview saved · ${jsonResult.count} queued` :
+      jsonResult === false ? 'JSON preview disabled or save failed; see status above' : 'JSON preview not confirmed';
+    const paperStatus = paperResult?.ok ? `Paper tick · ${paperResult.state?.last_tick_processed || 0} message(s) processed` :
+      `Paper not processed · ${paperResult?.reason || 'unknown'}${paperResult?.error ? ': ' + paperResult.error : ''}`;
+    $('continuationTimingSummary').textContent = `Latest per-symbol pipeline · ${symbol} · ${jsonStatus} · ${paperStatus}`;
+  }
+  return {jsonResult, paperResult};
 }
 function continuationSetScanButton(mode = 'idle'){
   const button = $('run');
@@ -5546,6 +5595,12 @@ function continuationDuration(seconds){
 // Duration of the most recent completed portfolio scan, per symbol as well, so a
 // long pass can be judged instead of guessed at.
 let continuationLastTiming = null;
+function continuationProgressDate(value){
+  if (value == null || value === '') return null;
+  const numeric = typeof value === 'number' || /^\\d+(?:\\.\\d+)?$/.test(String(value));
+  const date = new Date(numeric ? Number(value) * 1000 : value);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
 function continuationRenderLastScan(){
   const when = $('continuationLastScan'), sched = $('continuationSchedule');
   if (!sched) return;
@@ -5556,8 +5611,8 @@ function continuationRenderLastScan(){
   if (timing.failed) parts.push(`${timing.failed} failed`);
   sched.innerHTML = parts.join(' · ');
   if (timing.finished && when) {
-    const date = new Date(Number(timing.finished) * 1000);
-    if (!isNaN(date.getTime())) when.textContent = date.toLocaleString();
+    const date = continuationProgressDate(timing.finished);
+    if (date) when.textContent = date.toLocaleString();
   }
 }
 function continuationRenderScanProgress(progress){
@@ -5580,12 +5635,14 @@ function continuationRenderScanProgress(progress){
     if (detail) detail.textContent = `${elapsed} elapsed${current}${rate}${left}`;
   } else if (progress.finished) {
     if (label) {
-      label.textContent = `Last scan: ${done}/${total} symbols in ${continuationDuration(progress.total_seconds)}`;
+      label.textContent = `Latest scan run: ${done}/${total} rows processed in ${continuationDuration(progress.total_seconds)}`;
       label.style.color = progress.failed ? 'var(--bad)' : 'var(--good)';
     }
-    const completedAt = progress.finished ? new Date(Number(progress.finished) * 1000).toLocaleString() : 'time unavailable';
-    const average = `≈ ${((progress.total_seconds || 0) / Math.max(1, total)).toFixed(1)}s per symbol on average`;
-    if (detail) detail.textContent = `${progress.failed ? `${progress.failed} symbol(s) failed; ` : ''}${average} · completed at ${completedAt}${progress.failed ? '; remaining symbols kept their independent ledgers.' : '.'}`;
+    const completedDate = continuationProgressDate(progress.finished);
+    const completedAt = completedDate ? completedDate.toLocaleString() : 'time unavailable';
+    const successfulRows = Math.max(0, done - (progress.failed || 0));
+    const average = `≈ ${((progress.total_seconds || 0) / Math.max(1, total)).toFixed(1)}s per row`;
+    if (detail) detail.textContent = `${successfulRows} succeeded · ${progress.failed || 0} failed · ${average} · completed at ${completedAt}${progress.failed ? '; failed rows retained their previous ledgers when available.' : '.'}`;
     const lastWhen = $('continuationLastScan');
     if (lastWhen && progress.finished) lastWhen.textContent = completedAt;
   }
@@ -5655,8 +5712,22 @@ async function continuationApplyPortfolioResultItems(items, shared, generation){
         }
         await pending;
       }
+      // A page may enter this run with LTP already checked, so explicitly arm
+      // the opt-in interleaved poll as soon as one completed symbol has finished
+      // its own JSON/Paper handoff. Do not wait for the full scan's finally block.
+      if (continuationPortfolioBusy && $('continuationLtpPoll').checked &&
+          $('continuationLtpDuringScan').checked) scheduleContinuationLtp();
     } else {
-      continuationPortfolioResults[item.key] = {key:item.key,symbol:item.symbol,interval:item.interval,cfg,error:item.error || 'Scan failed'};
+      const previousEntry = continuationPortfolioResults[item.key];
+      if (previousEntry?.data) {
+        // A scan that returned no events or a transient error must not erase a
+        // previously valid per-symbol ledger/monitor. Keep its live data and
+        // let the overall scan summary report this attempt's failure.
+        previousEntry.last_scan_error = item.error || 'Scan failed';
+      } else {
+        continuationPortfolioResults[item.key] = {key:item.key,symbol:item.symbol,interval:item.interval,cfg,
+          error:item.error || 'Scan failed'};
+      }
       renderContinuationPortfolio();
     }
   }
@@ -5723,13 +5794,20 @@ async function runContinuationPortfolio(refreshRows = null, refreshing = false){
   const controller = new AbortController(); continuationScanAbort = controller;
   continuationPortfolioBusy = true; continuationSetScanButton('scanning');
   if (!refreshing) continuationStartProgressPoll(clientRunId, shared, generation);
+  if (!refreshing && $('continuationLtpPoll').checked && $('continuationLtpDuringScan').checked)
+    scheduleContinuationLtp();
   // Apply stays usable during a portfolio scan: it writes settings (shared or one
   // symbol) and never starts its own scan, so a long 31-symbol pass must not lock
   // the user out of the only control that saves their edit.
   $('applyContinuation').disabled = false;
   let scanOutcome = 'idle';
   setContinuationState('SCANNING', '#58a6ff');
-  $('continuationStatus').textContent = `Scanning ${rows.length} independent symbol(s); each uses its own TF and shared strategy settings.`;
+  $('continuationStatus').textContent = `Full scan active · processing ${rows.length} symbol(s) sequentially; the 1-minute interval starts after this run completes.`;
+  if ($('continuationLtpPoll').checked) {
+    $('continuationLtpState').textContent = $('continuationLtpDuringScan').checked
+      ? 'LTP enabled during scan · waiting for a completed symbol; current symbol is skipped.'
+      : 'LTP polling paused during full scan; it will resume when the scan finishes.';
+  }
   try {
     const requestBody = continuationPortfolioPayload(rows, shared);
     requestBody.client_run_id = clientRunId;
@@ -5757,7 +5835,7 @@ async function runContinuationPortfolio(refreshRows = null, refreshing = false){
     renderContinuationPortfolio();
     const failures = payload.results.filter(item => !item.ok);
     scanOutcome = failures.length ? 'failed' : 'complete';
-    setStatus(`${successful.length}/${rows.length} symbol scans complete${failures.length ? ' · ' + failures.map(f => f.symbol + ': ' + f.error).join(' | ') : ''}`, failures.length ? 'err' : 'ok');
+    setStatus(`${successful.length}/${rows.length} rows succeeded · ${failures.length} failed${failures.length ? ' · ' + failures.map(f => f.symbol + ': ' + f.error).join(' | ') : ''}`, failures.length ? 'err' : 'ok');
     $('continuationStatus').textContent = failures.length ? 'Some symbols failed; successful ledgers remain independent. Review status and retry.' : 'Portfolio scan complete; all saved symbols processed independently.';
     if ($('monitorInGsheet').checked) writeInProcessSheet(true);
     // A full scan recycles the ledger's own quote; metal futures often only
@@ -5803,36 +5881,52 @@ async function runContinuationPortfolio(refreshRows = null, refreshing = false){
 async function refreshContinuationQuotes(entries){
   if (!entries.length) return;
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), Math.max(20000, entries.length * 20000));
+  const timeout = setTimeout(() => controller.abort(), Math.max(25000, entries.length * 25000));
+  let updated = 0;
   try {
-    const response = await fetch('/research/api/continuation/portfolio/ltp', {
-      method:'POST', headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({keys:entries.map(entry => entry.key)}), signal:controller.signal,
-    });
-    const payload = await response.json();
-    if (payload.busy || !payload.results) return;
-    let updated = 0;
-    for (const quote of payload.results) {
-      const current = continuationPortfolioEntry(quote.key);
-      if (!current || !quote.ok || !quote.data) continue;
-      current.data = quote.data;
-      current.data.continuation.applied_cfg = {
-        ...(quote.data.continuation?.applied_cfg || current.cfg || {}),
-        symbol:current.symbol, interval:current.interval };
-      updated++;
+    // A post-scan quote is also a real ledger tick. Process each symbol's
+    // JSON/Paper handoff before requesting the next quote, just like auto-LTP.
+    for (const requestedEntry of entries) {
+      const response = await fetch('/research/api/continuation/portfolio/ltp', {
+        method:'POST', headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({keys:[requestedEntry.key]}), signal:controller.signal,
+      });
+      const payload = await response.json();
+      if (payload.busy) continue;
+      if (!payload.results) throw new Error(payload.error || 'Post-scan LTP refresh failed');
+      for (const quote of payload.results) {
+        const current = continuationPortfolioEntry(quote.key);
+        if (!current || !quote.ok || !quote.data) continue;
+        current.data = quote.data;
+        current.data.continuation.applied_cfg = {
+          ...(quote.data.continuation?.applied_cfg || current.cfg || {}),
+          symbol:current.symbol, interval:current.interval };
+        renderContinuationPortfolio();
+        await continuationPortfolioProcessJsonAndPaper([current], {
+          changedByKey:{[current.key]:quote.changed === true}
+        });
+        updated++;
+      }
     }
     if (updated) {
       renderContinuationPortfolio();
       $('continuationLtpState').textContent =
-        `Live LTP refreshed for ${updated}/${entries.length} symbol(s) · ${new Date().toLocaleTimeString()}`;
+        `Post-scan LTP + JSON/Paper processed ${updated}/${entries.length} symbol(s) · ${new Date().toLocaleTimeString()}`;
     }
   } finally { clearTimeout(timeout); }
 }
 async function pollContinuationPortfolio(manual = false){
   if (!manual && !$('continuationLtpPoll').checked) return;
-  if (continuationPortfolioBusy || continuationLtpAbort) return;
-  const entries = continuationPortfolioEntries().filter(entry => entry.data && entry.data.continuation?.server_active !== false);
-  if (!entries.length) { if (manual) await runContinuationPortfolio(); return; }
+  const scanBusy = continuationPortfolioBusy;
+  if (scanBusy && !$('continuationLtpDuringScan').checked) return;
+  if (continuationLtpAbort) return;
+  const entries = continuationPortfolioEntries().filter(entry => entry.data && entry.data.continuation?.server_active !== false &&
+    (!scanBusy || continuationIncrementalProcessedKeys.has(entry.key)));
+  if (!entries.length) {
+    if (manual) await runContinuationPortfolio();
+    else if (scanBusy) scheduleContinuationLtp();
+    return;
+  }
   const generation = ++continuationLtpGeneration;
   const controller = new AbortController(); continuationLtpAbort = controller;
   const timeout = setTimeout(() => controller.abort(), Math.max(25000, entries.length * 25000));
